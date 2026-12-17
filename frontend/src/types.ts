@@ -1,0 +1,97 @@
+export interface DeviceInfo {
+  udid: string
+  name: string
+  model: string
+  product_type: string
+  ios_version: string
+  connection_type: string
+  paired: boolean
+  error?: string | null
+}
+
+export interface ScanSummary {
+  device_udid: string
+  device_name: string
+  total_items: number
+  photos_count: number
+  live_photos_count: number
+  videos_count: number
+  sidecars_count: number
+  total_bytes: number
+  folders: string[]
+}
+
+export interface DriveInfo {
+  name: string
+  path: string
+  total_bytes: number
+  free_bytes: number
+  is_external: boolean
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+  is_dir: boolean
+}
+
+export interface DirectoryListing {
+  current_path: string
+  parent_path: string | null
+  free_bytes: number | null
+  total_bytes: number | null
+  entries: DirectoryEntry[]
+}
+
+export type FolderStructure = 'dcim' | 'date' | 'flat'
+
+export interface TransferOptions {
+  device_udid: string
+  destination: string
+  folder_structure: FolderStructure
+  include_sidecars: boolean
+  skip_existing: boolean
+  delete_after_verify: boolean
+  max_retries: number
+  only_item_ids?: string[] | null
+}
+
+export interface FailedItem {
+  item_id: string
+  remote_path: string
+  filename: string
+  error: string
+  attempts: number
+}
+
+export type TransferStatus =
+  | 'idle'
+  | 'scanning'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'completed_with_errors'
+  | 'cancelled'
+  | 'error'
+
+export interface TransferProgress {
+  job_id: string
+  status: TransferStatus
+  device_udid: string
+  destination: string
+  total_items: number
+  completed_items: number
+  skipped_items: number
+  failed_items_count: number
+  deleted_items: number
+  total_bytes: number
+  transferred_bytes: number
+  speed_bps: number
+  eta_seconds: number | null
+  current_item: string
+  current_file: string
+  failed_items: FailedItem[]
+  started_at: number | null
+  finished_at: number | null
+  message: string
+}
