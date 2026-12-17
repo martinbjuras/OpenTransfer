@@ -4,7 +4,14 @@ on:
   push:
     tags:
       - "v*"
+      - "[0-9]*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/publish (e.g. v0.1.0)"
+        required: true
+        type: string
+        default: "v0.1.0"
 
 permissions:
   contents: write
@@ -66,12 +73,14 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Python & PyInstaller dependencies
+        shell: cmd
         run: |
           python -m venv .venv
           .venv\Scripts\pip install --upgrade pip
           .venv\Scripts\pip install -e ".[packaging]"
 
       - name: Build Windows .exe
+        shell: cmd
         run: scripts\build_app.bat
 
       - name: Upload Windows artifact
@@ -82,7 +91,7 @@ jobs:
 
   publish-release:
     needs: [build-macos, build-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '') && (needs.build-macos.result == 'success' || needs.build-windows.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
@@ -91,8 +100,14 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: List release artifacts
+        run: ls -lh release-artifacts
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: OpenTransfer ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
+          make_latest: true
           files: release-artifacts/*
