@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import math
 import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 from PIL import Image, ImageDraw
 
@@ -13,7 +10,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SVG_PATH = ROOT / "packaging" / "icon.svg"
 
 
-def _vertical_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
+def _vertical_gradient(
+    size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]
+) -> Image.Image:
     grad = Image.new("RGBA", (size, size))
     px = grad.load()
     for y in range(size):
@@ -26,105 +25,104 @@ def _vertical_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, 
     return grad
 
 
+def _horizontal_gradient(
+    size: int, left: tuple[int, int, int], right: tuple[int, int, int]
+) -> Image.Image:
+    grad = Image.new("RGBA", (size, size))
+    px = grad.load()
+    for x in range(size):
+        t = x / max(size - 1, 1)
+        r = int(left[0] + (right[0] - left[0]) * t)
+        g = int(left[1] + (right[1] - left[1]) * t)
+        b = int(left[2] + (right[2] - left[2]) * t)
+        for y in range(size):
+            px[x, y] = (r, g, b, 255)
+    return grad
+
+
 def render_master_png_1024(out_png: Path) -> None:
-    """Render a crisp 2x-supersampled 1024x1024 RGBA icon matching packaging/icon.svg."""
-    S = 2048  # 2x supersampling for razor-sharp edges
-    k = 2  # scale factor from 1024 coordinate space
+    """Render a crisp 2x-supersampled transparent 1024x1024 RGBA icon matching packaging/icon.svg."""
+    S = 2048  # 2x supersampling
+    k = 2
 
     canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
-    # 1. Squircle background with subtle dark-slate gradient
-    bg_grad = _vertical_gradient(S, (26, 36, 56), (15, 23, 42))
-    bg_mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(bg_mask).rounded_rectangle(
-        [32 * k, 32 * k, 992 * k, 992 * k], radius=224 * k, fill=255
-    )
-    canvas.paste(bg_grad, (0, 0), bg_mask)
-
-    # 2. Subtle tilted back card (Live Photo pair cue)
+    # 1. Subtle tilted back card (Live Photo pair cue)
     back_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(back_layer).rounded_rectangle(
-        [216 * k, 180 * k, 736 * k, 620 * k],
-        radius=56 * k,
-        fill=(255, 255, 255, 42),
+    ImageDraw.Draw(back_layer, "RGBA").rounded_rectangle(
+        [148 * k, 64 * k, 876 * k, 624 * k],
+        radius=68 * k,
+        fill=(203, 213, 225, 255),
+        outline=(100, 116, 139, 255),
+        width=18 * k,
     )
-    back_layer = back_layer.rotate(5, resample=Image.Resampling.BICUBIC, center=(476 * k, 400 * k))
+    back_layer = back_layer.rotate(4, resample=Image.Resampling.BICUBIC, center=(512 * k, 344 * k))
     canvas.alpha_composite(back_layer)
 
-    # 3. Main white photo card
+    # 2. Main white image placeholder frame with crisp dark-slate border
     draw = ImageDraw.Draw(canvas, "RGBA")
     draw.rounded_rectangle(
-        [196 * k, 216 * k, 756 * k, 688 * k],
-        radius=56 * k,
+        [112 * k, 92 * k, 912 * k, 700 * k],
+        radius=72 * k,
         fill=(255, 255, 255, 255),
+        outline=(30, 41, 59, 255),
+        width=28 * k,
     )
 
-    # Inner photo sky gradient + mountains clipped cleanly to inner rounded rect
+    # 3. Inner photo sky + sun + mountains clipped to inner rounded rect
     inner_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     sky_grad = _vertical_gradient(S, (239, 246, 255), (219, 234, 254))
     inner_mask = Image.new("L", (S, S), 0)
     ImageDraw.Draw(inner_mask).rounded_rectangle(
-        [236 * k, 256 * k, 716 * k, 648 * k], radius=34 * k, fill=255
+        [156 * k, 136 * k, 868 * k, 656 * k], radius=44 * k, fill=255
     )
     inner_layer.paste(sky_grad, (0, 0), inner_mask)
 
-    # Sun + mountains drawn onto inner_art then clipped by inner_mask
     art = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     ad = ImageDraw.Draw(art, "RGBA")
     # Sun
-    ad.ellipse([310 * k, 322 * k, 394 * k, 406 * k], fill=(96, 165, 250, 255))
-    # Back peak (brighter cobalt)
+    ad.ellipse([272 * k, 220 * k, 384 * k, 332 * k], fill=(96, 165, 250, 255))
+    # Back peak
     ad.polygon(
         [
-            (460 * k, 648 * k),
-            (612 * k, 466 * k),
-            (736 * k, 600 * k),
-            (736 * k, 656 * k),
+            (510 * k, 656 * k),
+            (688 * k, 432 * k),
+            (880 * k, 620 * k),
+            (880 * k, 666 * k),
         ],
         fill=(37, 99, 235, 255),
     )
-    # Front peak (deep cobalt)
+    # Front peak
     ad.polygon(
         [
-            (226 * k, 600 * k),
-            (406 * k, 424 * k),
-            (598 * k, 648 * k),
-            (226 * k, 648 * k),
+            (146 * k, 600 * k),
+            (408 * k, 364 * k),
+            (668 * k, 656 * k),
+            (146 * k, 656 * k),
         ],
         fill=(29, 78, 216, 255),
     )
     inner_layer.paste(art, (0, 0), inner_mask)
     canvas.alpha_composite(inner_layer)
 
-    # 4. Transfer badge circle (bottom-right)
-    draw = ImageDraw.Draw(canvas, "RGBA")
-    cx, cy = 724 * k, 708 * k
-    r_outer = 168 * k
-    r_inner = 144 * k
-    draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(15, 23, 42, 255))
-
-    badge_grad = _vertical_gradient(S, (59, 130, 246), (29, 78, 216))
-    badge_mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(badge_mask).ellipse(
-        [cx - r_inner, cy - r_inner, cx + r_inner, cy + r_inner], fill=255
-    )
-    canvas.paste(badge_grad, (0, 0), badge_mask)
-
-    # 5. Crisp rounded-cap transfer arrow
-    draw = ImageDraw.Draw(canvas, "RGBA")
-    stroke = 34 * k
+    # 4. Bold blue transfer arrow directly under the image placeholder
+    arrow_mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(arrow_mask)
+    stroke = 68 * k
     half = stroke // 2
 
     def rounded_segment(p1: tuple[int, int], p2: tuple[int, int]) -> None:
-        draw.line([p1, p2], fill=(255, 255, 255, 255), width=stroke)
+        md.line([p1, p2], fill=255, width=stroke)
         for px_, py_ in (p1, p2):
-            draw.ellipse([px_ - half, py_ - half, px_ + half, py_ + half], fill=(255, 255, 255, 255))
+            md.ellipse([px_ - half, py_ - half, px_ + half, py_ + half], fill=255)
 
-    rounded_segment((664 * k, 708 * k), (780 * k, 708 * k))
-    rounded_segment((734 * k, 656 * k), (786 * k, 708 * k))
-    rounded_segment((786 * k, 708 * k), (734 * k, 760 * k))
+    rounded_segment((236 * k, 856 * k), (764 * k, 856 * k))
+    rounded_segment((644 * k, 752 * k), (776 * k, 856 * k))
+    rounded_segment((776 * k, 856 * k), (644 * k, 960 * k))
 
-    # Downscale 2x -> 1024x1024 with Lanczos for smooth anti-aliasing
+    arrow_grad = _horizontal_gradient(S, (59, 130, 246), (29, 78, 216))
+    canvas.paste(arrow_grad, (0, 0), arrow_mask)
+
     final = canvas.resize((1024, 1024), Image.Resampling.LANCZOS)
     final.save(out_png, format="PNG")
 
