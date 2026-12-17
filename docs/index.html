@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenTransfer — Reliable Open-Source iPhone Photo &amp; Video Backup</title>
+    <meta
+      name="description"
+      content="Back up original iPhone photos, 4K videos, and Live Photos over USB to your Mac, Windows PC, or external drive — without Image Capture crashes."
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="7" r="1" />
+              <circle cx="4" cy="20" r="1" />
+              <path d="M4.7 19.3 19 5" />
+              <path d="m21 3-3 1 2 2Z" />
+              <path d="M9.26 7.68 5 12l2 5" />
+              <path d="m10 14 5 2 3.5-3.5" />
+              <path d="m18 12 1-1 1 1-1 1Z" />
+            </svg>
+          </span>
+          <span class="brand-name">OpenTransfer</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#compare">vs. Image Capture</a>
+          <a href="#how-it-works">How to Use</a>
+          <a id="nav-github" href="https://github.com" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <div class="pill-row">
+              <span class="pill">Open Source · MIT License</span>
+              <span class="pill pill-version" id="version-badge">Latest Release</span>
+            </div>
+
+            <h1>
+              Back up original iPhone photos &amp; Live Photos — without Image Capture crashing.
+            </h1>
+
+            <p class="lead">
+              OpenTransfer connects directly to your iPhone over USB (Apple File Conduit) and copies
+              untouched originals to your Mac, Windows PC, or external drive. If one file errors, it
+              retries, logs it, and keeps going.
+            </p>
+
+            <div class="download-actions" id="download-actions">
+              <a id="btn-mac" class="btn btn-primary btn-lg" href="#releases">
+                Download for macOS (.dmg)
+              </a>
+              <a id="btn-win" class="btn btn-secondary btn-lg" href="#releases">
+                Download for Windows (.exe)
+              </a>
+            </div>
+
+            <p class="download-meta" id="download-meta">
+              No Python, Terminal, or iCloud required. Runs 100% locally on your computer.
+              <a id="all-releases-link" href="https://github.com" target="_blank" rel="noreferrer">
+                View all releases →
+              </a>
+            </p>
+          </div>
+
+          <div class="preview-card" aria-label="OpenTransfer app interface preview">
+            <div class="preview-bar">
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="preview-url">http://127.0.0.1:8765</span>
+            </div>
+            <div class="preview-body">
+              <div class="preview-head">
+                <div>
+                  <div class="preview-title">iPhone 16 Pro · iOS 18</div>
+                  <div class="preview-sub">USB Connected · /DCIM scanned</div>
+                </div>
+                <span class="badge-green">Verified AFC</span>
+              </div>
+
+              <div class="preview-stats">
+                <div class="pstat">
+                  <span>Photos</span>
+                  <strong>2,418</strong>
+                </div>
+                <div class="pstat">
+                  <span>Live Photos</span>
+                  <strong>1,104</strong>
+                </div>
+                <div class="pstat">
+                  <span>Videos</span>
+                  <strong>312</strong>
+                </div>
+                <div class="pstat">
+                  <span>Total</span>
+                  <strong>64.8 GB</strong>
+                </div>
+              </div>
+
+              <div class="preview-progress-box">
+                <div class="preview-prog-row">
+                  <span>Copying 104APPLE/IMG_8412.MOV</span>
+                  <strong>72%</strong>
+                </div>
+                <div class="preview-track">
+                  <div class="preview-fill" style="width: 72%"></div>
+                </div>
+                <div class="preview-prog-meta">
+                  <span>46.7 GB / 64.8 GB · 118 MB/s</span>
+                  <span>0 stopped · 1-click retry on errors</span>
+                </div>
+              </div>
+
+              <div class="preview-tags">
+                <span>✓ Live Photo pairs kept together</span>
+                <span>✓ Month &amp; Date Picker</span>
+                <span>✓ Original EXIF &amp; dates</span>
+                <span>✓ Resumable sync</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Built for large, real-world iPhone libraries</h2>
+            <p>Everything you need to move years of photos and videos safely to an external SSD.</p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="card">
+              <h3>Never stops on a single bad file</h3>
+              <p>
+                Transient USB drops trigger automatic retries and AFC reconnects. If a file still
+                fails, OpenTransfer logs it, finishes the rest of your library, and gives you a
+                1-click <strong>Retry failed items</strong> button.
+              </p>
+            </article>
+
+            <article class="card">
+              <h3>Originals &amp; Live Photos intact</h3>
+              <p>
+                Copies exact <code>.HEIC</code>, <code>.JPG</code>, <code>.DNG</code>,
+                <code>.MOV</code>, and <code>.MP4</code> files with zero re-encoding. Live Photos
+                are paired (photo + <code>.MOV</code>) and kept together with original timestamps.
+              </p>
+            </article>
+
+            <article class="card">
+              <h3>Pick months, dates, or specific items</h3>
+              <p>
+                Back up everything, check specific months, choose a custom date range, filter by
+                Photos / Live Photos / Videos, or open the paginated Media Viewer to hand-pick
+                files.
+              </p>
+            </article>
+
+            <article class="card">
+              <h3>Atomic writes &amp; resumable sync</h3>
+              <p>
+                Every file streams to a temporary <code>.part</code> file, verifies exact byte size,
+                applies original capture dates, and renames atomically. Re-running skips already
+                backed-up files.
+              </p>
+            </article>
+
+            <article class="card">
+              <h3>Safe optional verified delete</h3>
+              <p>
+                Off by default. When enabled, an item is only deleted from your iPhone after every
+                file in that item — including both halves of a Live Photo — is verified on disk.
+              </p>
+            </article>
+
+            <article class="card">
+              <h3>100% local &amp; private</h3>
+              <p>
+                OpenTransfer runs locally on your computer and opens in your browser. Your photos
+                never touch the cloud, telemetry, or any third-party server.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="compare" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <h2>Why OpenTransfer instead of Image Capture?</h2>
+            <p>
+              Image Capture relies on PTP (<code>ptpcamerad</code>), which frequently stalls or
+              aborts mid-transfer. OpenTransfer reads <code>/DCIM</code> directly over Apple File
+              Conduit (AFC).
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>OpenTransfer</th>
+                  <th>macOS Image Capture</th>
+                  <th>Apple Photos App</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Continues if one file fails</td>
+                  <td class="yes">Yes + 1-click retry</td>
+                  <td class="no">Stops entire batch</td>
+                  <td class="no">Opaque errors</td>
+                </tr>
+                <tr>
+                  <td>Pairs Live Photos (HEIC + MOV)</td>
+                  <td class="yes">Yes, grouped atomically</td>
+                  <td class="no">Loose separate files</td>
+                  <td class="partial">Locked inside library</td>
+                </tr>
+                <tr>
+                  <td>Direct backup to external drive folders</td>
+                  <td class="yes">Yes (DCIM, Year/Month, Flat)</td>
+                  <td class="yes">Yes</td>
+                  <td class="no">Requires Photos Library</td>
+                </tr>
+                <tr>
+                  <td>Select specific months, dates, or types</td>
+                  <td class="yes">Yes + confirmation summary</td>
+                  <td class="no">Manual scrolling only</td>
+                  <td class="partial">Manual selection</td>
+                </tr>
+                <tr>
+                  <td>Safe verified delete after copy</td>
+                  <td class="yes">Only after exact size match</td>
+                  <td class="no">Unreliable mid-error</td>
+                  <td class="partial">All-or-nothing</td>
+                </tr>
+                <tr>
+                  <td>macOS &amp; Windows support</td>
+                  <td class="yes">macOS &amp; Windows</td>
+                  <td class="no">macOS only</td>
+                  <td class="no">macOS only</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Get started in 30 seconds</h2>
+            <p>Download once, plug in your iPhone, and back up to any folder or external drive.</p>
+          </div>
+
+          <div class="steps-grid">
+            <div class="step-card">
+              <span class="step-num">1</span>
+              <h3>Download &amp; Open</h3>
+              <p>
+                <strong>macOS:</strong> Open the <code>.dmg</code>, drag
+                <strong>OpenTransfer</strong> to Applications, and launch it.
+              </p>
+              <p class="step-note">
+                <em>First launch on macOS:</em> Because this is an unsigned open-source app,
+                <strong>Right-click → Open</strong> the first time (or allow it in
+                <em>System Settings → Privacy &amp; Security</em>).
+              </p>
+              <p class="step-note">
+                <strong>Windows:</strong> Run <code>OpenTransfer-Windows-x64.exe</code>. Make sure
+                <a
+                  href="https://apps.microsoft.com/detail/9np83lwlpz9k"
+                  target="_blank"
+                  rel="noreferrer"
+                  >Apple Devices</a
+                >
+                (or iTunes) is installed so Windows recognizes your iPhone over USB.
+              </p>
+            </div>
+
+            <div class="step-card">
+              <span class="step-num">2</span>
+              <h3>Connect Your iPhone</h3>
+              <p>
+                Plug in your iPhone with a USB cable, unlock the screen, and tap
+                <strong>Trust This Computer</strong>.
+              </p>
+              <p class="step-note">
+                OpenTransfer automatically opens in your browser at
+                <code>http://127.0.0.1:8765</code> and scans your photos, Live Photos, and videos.
+              </p>
+            </div>
+
+            <div class="step-card">
+              <span class="step-num">3</span>
+              <h3>Pick Dates &amp; Destination</h3>
+              <p>
+                Select your external drive or folder, choose specific months, date ranges, or media
+                types, review the confirmation summary, and click
+                <strong>Confirm &amp; Start Backup</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div class="dev-box">
+            <div>
+              <strong>Prefer running from source?</strong>
+              <span>Clone the repo and run <code>./scripts/start.sh</code> (Mac/Linux) or <code>scripts\start.bat</code> (Windows).</span>
+            </div>
+            <a id="source-link" class="btn btn-secondary" href="https://github.com" target="_blank" rel="noreferrer">
+              View Source on GitHub
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>OpenTransfer · Open Source under the MIT License</span>
+        <span>Built with Python, pymobiledevice3, FastAPI &amp; React</span>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

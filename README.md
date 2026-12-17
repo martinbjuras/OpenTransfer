@@ -63,6 +63,26 @@ For frontend hot-reload during development, run the backend with `opentransfer -
 .venv/bin/pytest -v
 ```
 
+## Publishing Website (GitHub Pages) & Standalone Releases
+
+OpenTransfer includes a static download website in `docs/` and GitHub Actions workflows in `.github/workflows/`:
+
+1. **Enable GitHub Pages**: In your GitHub repo go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Every push to `main` automatically deploys `docs/`.
+2. **Publish Mac & Windows Downloads**: Tag a release and push it:
+   ```bash
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+   GitHub Actions builds `OpenTransfer-macOS-arm64.dmg` (plus `.zip`) and `OpenTransfer-Windows-x64.exe` and publishes them to GitHub Releases. The GitHub Pages site automatically detects your repo and links directly to the latest downloads.
+
+### Building a Standalone App Locally
+
+```bash
+# macOS (.app, .zip, .dmg)
+.venv/bin/pip install -e ".[packaging]"
+./scripts/build_app.sh
+```
+
 ## Troubleshooting
 
 - **iPhone not detected**: Unlock your iPhone, unplug/replug the USB cable, and tap **Trust This Computer**. Close Image Capture or Photos if they are actively locking the device.

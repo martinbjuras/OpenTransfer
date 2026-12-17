@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import threading
 import time
 import webbrowser
 
 import uvicorn
+
+from opentransfer.server import app
 
 
 def _open_browser_later(url: str, delay: float = 0.8) -> None:
@@ -19,6 +22,7 @@ def _open_browser_later(url: str, delay: float = 0.8) -> None:
 
 
 def main() -> None:
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(
         prog="opentransfer",
         description="Start the OpenTransfer local web app for reliable iPhone photo & video backups.",
@@ -40,7 +44,7 @@ def main() -> None:
         threading.Thread(target=_open_browser_later, args=(url,), daemon=True).start()
 
     uvicorn.run(
-        "opentransfer.server:app",
+        app,
         host=args.host,
         port=args.port,
         log_level="info",

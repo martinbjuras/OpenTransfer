@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import platform
+import sys
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -317,8 +318,12 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
             },
         )
 
-    # Serve built React frontend if present
-    static_dir = Path(__file__).parent / "static"
+    # Serve built React frontend if present (supports both source checkout and PyInstaller bundles)
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        static_dir = Path(sys._MEIPASS) / "opentransfer" / "static"  # type: ignore[attr-defined]
+    else:
+        static_dir = Path(__file__).parent / "static"
+
     if static_dir.exists() and (static_dir / "index.html").exists():
         assets_dir = static_dir / "assets"
         if assets_dir.exists():
