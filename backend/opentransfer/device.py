@@ -218,8 +218,9 @@ def filter_media_items(
     date_from: str | None = None,
     date_to: str | None = None,
     only_item_ids: list[str] | None = None,
+    media_types: list[str] | None = None,
 ) -> list[MediaItem]:
-    """Filter MediaItems by explicit item IDs, selected months, and/or inclusive YYYY-MM-DD date range.
+    """Filter MediaItems by explicit item IDs, media types, selected months, and/or inclusive YYYY-MM-DD date range.
 
     Filtering runs at the MediaItem level so Live Photo pairs are never split.
     """
@@ -228,6 +229,10 @@ def filter_media_items(
     if only_item_ids is not None:
         wanted = set(only_item_ids)
         return [it for it in filtered if it.id in wanted]
+
+    if media_types is not None:
+        allowed_kinds = set(media_types)
+        filtered = [it for it in filtered if it.kind in allowed_kinds]
 
     if selected_months is not None:
         allowed_months = set(selected_months)

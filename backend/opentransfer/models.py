@@ -87,6 +87,9 @@ class DirectoryListing(BaseModel):
     entries: list[DirectoryEntry] = Field(default_factory=list)
 
 
+MediaKind = Literal["photo", "live_photo", "video"]
+
+
 class TransferOptions(BaseModel):
     device_udid: str
     destination: str
@@ -99,6 +102,7 @@ class TransferOptions(BaseModel):
     selected_months: list[str] | None = None
     date_from: str | None = None  # inclusive YYYY-MM-DD
     date_to: str | None = None  # inclusive YYYY-MM-DD
+    media_types: list[MediaKind] | None = None
 
 
 class FailedItem(BaseModel):

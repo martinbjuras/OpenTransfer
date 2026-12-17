@@ -277,3 +277,48 @@ def test_transfer_selected_months_and_date_range(tmp_path: Path):
     assert (dest_nov / "100APPLE" / "IMG_0002.JPG").read_bytes() == b"nov-photo"
     assert not (dest_nov / "100APPLE" / "IMG_0001.HEIC").exists()
     assert not (dest_nov / "100APPLE" / "IMG_0003.MP4").exists()
+
+
+def test_transfer_filtered_by_media_types(tmp_path: Path):
+    mtime = 1700000000.0
+    source = FakeMediaSource(
+        files={
+            "/DCIM/100APPLE/IMG_0001.HEIC": (b"live-heic", mtime),
+            "/DCIM/100APPLE/IMG_0001.MOV": (b"live-mov", mtime),
+            "/DCIM/100APPLE/IMG_0002.JPG": (b"still-photo", mtime),
+            "/DCIM/100APPLE/IMG_0003.MP4": (b"standalone-video", mtime),
+        }
+    )
+    manager = TransferManager(source_factory=lambda _: source)
+
+    # Videos only
+    dest_vid = tmp_path / "videos"
+    manager.start(
+        TransferOptions(
+            device_udid=source.udid,
+            destination=str(dest_vid),
+            media_types=["video"],
+        )
+    )
+    res_vid = manager.wait_for_completion(timeout=10)
+    assert res_vid.status == "completed"
+    assert res_vid.completed_items == 1
+    assert (dest_vid / "100APPLE" / "IMG_0003.MP4").read_bytes() == b"standalone-video"
+    assert not (dest_vid / "100APPLE" / "IMG_0001.HEIC").exists()
+    assert not (dest_vid / "100APPLE" / "IMG_0002.JPG").exists()
+
+    # Live Photos only (both HEIC + MOV must transfer together)
+    dest_live = tmp_path / "live"
+    manager.start(
+        TransferOptions(
+            device_udid=source.udid,
+            destination=str(dest_live),
+            media_types=["live_photo"],
+        )
+    )
+    res_live = manager.wait_for_completion(timeout=10)
+    assert res_live.status == "completed"
+    assert res_live.completed_items == 1
+    assert (dest_live / "100APPLE" / "IMG_0001.HEIC").read_bytes() == b"live-heic"
+    assert (dest_live / "100APPLE" / "IMG_0001.MOV").read_bytes() == b"live-mov"
+    assert not (dest_live / "100APPLE" / "IMG_0002.JPG").exists()

@@ -9,6 +9,36 @@ export interface DeviceInfo {
   error?: string | null
 }
 
+export type MediaKind = 'photo' | 'live_photo' | 'video'
+
+export interface MediaFile {
+  remote_path: string
+  filename: string
+  folder: string
+  size: number
+  mtime: number
+  extension: string
+  role: 'photo' | 'video' | 'live_video' | 'sidecar'
+}
+
+export interface MediaItem {
+  id: string
+  kind: MediaKind
+  folder: string
+  stem: string
+  files: MediaFile[]
+  total_size: number
+  mtime: number
+}
+
+export interface MediaItemsPageResponse {
+  page: number
+  page_size: number
+  total_items: number
+  total_pages: number
+  items: MediaItem[]
+}
+
 export interface MonthSummary {
   month_key: string
   label: string
@@ -80,6 +110,7 @@ export interface TransferOptions {
   selected_months?: string[] | null
   date_from?: string | null
   date_to?: string | null
+  media_types?: MediaKind[] | null
 }
 
 export interface FailedItem {

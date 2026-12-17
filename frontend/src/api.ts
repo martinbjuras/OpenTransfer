@@ -4,6 +4,8 @@ import type {
   DirectoryListing,
   DriveInfo,
   FilterPreviewResponse,
+  MediaItemsPageResponse,
+  MediaKind,
   ScanSummary,
   TransferOptions,
   TransferProgress,
@@ -40,6 +42,7 @@ export const api = {
       selected_months?: string[] | null
       date_from?: string | null
       date_to?: string | null
+      media_types?: MediaKind[] | null
       include_sidecars: boolean
     },
   ) =>
@@ -47,6 +50,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  listItemsPage: (
+    udid: string,
+    payload: {
+      selected_months?: string[] | null
+      date_from?: string | null
+      date_to?: string | null
+      media_types?: MediaKind[] | null
+      include_sidecars: boolean
+      search?: string | null
+      page: number
+      page_size: number
+    },
+  ) =>
+    request<MediaItemsPageResponse>(`/api/devices/${encodeURIComponent(udid)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  thumbnailUrl: (udid: string, remotePath: string, size: number, mtime: number) =>
+    `/api/devices/${encodeURIComponent(udid)}/thumbnail?path=${encodeURIComponent(
+      remotePath,
+    )}&size=${size}&mtime=${Math.floor(mtime)}`,
   getDrives: () => request<DriveInfo[]>('/api/storage/drives'),
   listDirectory: (path?: string) =>
     request<DirectoryListing>(

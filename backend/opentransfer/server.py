@@ -10,9 +10,9 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .device import AfcMediaSource, filter_media_items, list_connected_devices
@@ -21,11 +21,14 @@ from .models import (
     DirectoryEntry,
     DirectoryListing,
     DriveInfo,
+    MediaItem,
+    MediaKind,
     ScanSummary,
     TransferOptions,
     TransferProgress,
 )
 from .storage import create_directory, list_directory, list_drives
+from .thumbnails import ThumbnailService
 from .transfer import TransferManager
 
 
@@ -38,6 +41,7 @@ class FilterPreviewRequest(BaseModel):
     selected_months: list[str] | None = None
     date_from: str | None = None
     date_to: str | None = None
+    media_types: list[MediaKind] | None = None
     include_sidecars: bool = False
 
 
@@ -47,6 +51,25 @@ class FilterPreviewResponse(BaseModel):
     live_photos_count: int
     videos_count: int
     total_bytes: int
+
+
+class MediaItemsPageRequest(BaseModel):
+    selected_months: list[str] | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    media_types: list[MediaKind] | None = None
+    include_sidecars: bool = False
+    search: str | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=48, ge=1, le=120)
+
+
+class MediaItemsPageResponse(BaseModel):
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[MediaItem]
 
 
 def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
@@ -73,6 +96,24 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
     manager = transfer_manager or TransferManager()
     app.state.transfer_manager = manager
     scan_cache: dict[tuple[str, bool], ScanSummary] = {}
+    app.state.scan_cache = scan_cache
+    thumb_service = ThumbnailService()
+
+    def _get_or_scan(udid: str, include_sidecars: bool) -> ScanSummary:
+        cached = scan_cache.get((udid, include_sidecars))
+        if cached is not None:
+            return cached
+        source = None
+        try:
+            source = AfcMediaSource(udid)
+            summary = source.scan_dcim(include_sidecars=include_sidecars)
+            scan_cache[(udid, include_sidecars)] = summary
+            return summary
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to scan iPhone: {exc}") from exc
+        finally:
+            if source is not None:
+                source.close()
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -109,24 +150,13 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
 
     @app.post("/api/devices/{udid}/filter-preview", response_model=FilterPreviewResponse)
     def preview_filter(udid: str, req: FilterPreviewRequest) -> FilterPreviewResponse:
-        summary = scan_cache.get((udid, req.include_sidecars))
-        if summary is None:
-            source = None
-            try:
-                source = AfcMediaSource(udid)
-                summary = source.scan_dcim(include_sidecars=req.include_sidecars)
-                scan_cache[(udid, req.include_sidecars)] = summary
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=f"Failed to scan iPhone: {exc}") from exc
-            finally:
-                if source is not None:
-                    source.close()
-
+        summary = _get_or_scan(udid, req.include_sidecars)
         matched = filter_media_items(
             summary.items,
             selected_months=req.selected_months,
             date_from=req.date_from,
             date_to=req.date_to,
+            media_types=req.media_types,
         )
         return FilterPreviewResponse(
             total_items=len(matched),
@@ -134,6 +164,64 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
             live_photos_count=sum(1 for it in matched if it.kind == "live_photo"),
             videos_count=sum(1 for it in matched if it.kind == "video"),
             total_bytes=sum(it.total_size for it in matched),
+        )
+
+    @app.post("/api/devices/{udid}/items", response_model=MediaItemsPageResponse)
+    def list_device_items(udid: str, req: MediaItemsPageRequest) -> MediaItemsPageResponse:
+        summary = _get_or_scan(udid, req.include_sidecars)
+        matched = filter_media_items(
+            summary.items,
+            selected_months=req.selected_months,
+            date_from=req.date_from,
+            date_to=req.date_to,
+            media_types=req.media_types,
+        )
+        if req.search:
+            needle = req.search.strip().lower()
+            if needle:
+                matched = [
+                    it
+                    for it in matched
+                    if needle in it.stem.lower()
+                    or needle in it.folder.lower()
+                    or any(needle in f.filename.lower() for f in it.files)
+                ]
+
+        # Newest items first for pleasant browsing
+        matched.sort(key=lambda it: (it.mtime, it.id), reverse=True)
+        total = len(matched)
+        total_pages = max(1, (total + req.page_size - 1) // req.page_size)
+        page = min(req.page, total_pages)
+        start = (page - 1) * req.page_size
+        end = start + req.page_size
+
+        return MediaItemsPageResponse(
+            page=page,
+            page_size=req.page_size,
+            total_items=total,
+            total_pages=total_pages,
+            items=matched[start:end],
+        )
+
+    @app.get("/api/devices/{udid}/thumbnail")
+    def get_device_thumbnail(
+        udid: str,
+        path: str = Query(...),
+        size: int = Query(default=0),
+        mtime: float = Query(default=0.0),
+    ) -> Response:
+        if not path.startswith("/DCIM/"):
+            raise HTTPException(status_code=400, detail="Invalid remote media path")
+        if manager.is_active():
+            # Don't compete with an active backup transfer over USB
+            return Response(status_code=204)
+        jpeg = thumb_service.get_thumbnail(udid=udid, remote_path=path, size=size, mtime=mtime)
+        if not jpeg:
+            return Response(status_code=204)
+        return Response(
+            content=jpeg,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=86400"},
         )
 
     @app.get("/api/storage/drives", response_model=list[DriveInfo])
@@ -162,6 +250,8 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
 
     @app.post("/api/transfer/start", response_model=TransferProgress)
     def start_transfer(options: TransferOptions) -> TransferProgress:
+        # Release any idle thumbnail AFC session so transfer gets dedicated USB access
+        thumb_service.close_device(options.device_udid)
         try:
             return manager.start(options)
         except RuntimeError as exc:

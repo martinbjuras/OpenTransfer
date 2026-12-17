@@ -7,6 +7,7 @@ import {
   Film,
   Folder,
   FolderPlus,
+  Grid,
   HardDrive,
   Image as ImageIcon,
   Layers,
@@ -21,18 +22,22 @@ import {
   X,
 } from 'lucide-react'
 import { api } from './api'
+import { MediaViewerModal } from './MediaViewerModal'
 import type {
   DeviceInfo,
   DirectoryListing,
   DriveInfo,
   FilterPreviewResponse,
   FolderStructure,
+  MediaItem,
+  MediaKind,
   ScanSummary,
   TransferProgress,
 } from './types'
 import { formatBytes, formatEta, formatNumber, formatSpeed } from './utils'
 
 type FilterMode = 'all' | 'months' | 'range'
+const ALL_MEDIA_TYPES: MediaKind[] = ['photo', 'live_photo', 'video']
 
 export default function App() {
   const [devices, setDevices] = useState<DeviceInfo[]>([])
@@ -43,12 +48,15 @@ export default function App() {
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState<string | null>(null)
 
-  // Month / Date range selection
+  // Month / Date range / Media type / Manual viewer selection
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
   const [selectedMonths, setSelectedMonths] = useState<string[]>([])
   const [dateFrom, setDateFrom] = useState<string>('')
   const [dateTo, setDateTo] = useState<string>('')
-  const [rangePreview, setRangePreview] = useState<FilterPreviewResponse | null>(null)
+  const [selectedMediaTypes, setSelectedMediaTypes] = useState<MediaKind[]>(ALL_MEDIA_TYPES)
+  const [pickedItems, setPickedItems] = useState<Record<string, MediaItem>>({})
+  const [showViewer, setShowViewer] = useState(false)
+  const [filterPreview, setFilterPreview] = useState<FilterPreviewResponse | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
 
   // Destination & options
@@ -150,7 +158,8 @@ export default function App() {
     if (!selectedDevice || !selectedDevice.paired) {
       setScan(null)
       setSelectedMonths([])
-      setRangePreview(null)
+      setPickedItems({})
+      setFilterPreview(null)
       return
     }
     setScanning(true)
@@ -159,7 +168,8 @@ export default function App() {
       const result = await api.scanDevice(selectedDevice.udid, includeSidecars)
       setScan(result)
       setSelectedMonths(result.months.map((m) => m.month_key))
-      setRangePreview(null)
+      setPickedItems({})
+      setFilterPreview(null)
     } catch (err) {
       setScan(null)
       setScanError(err instanceof Error ? err.message : 'Failed to scan iPhone')
@@ -172,25 +182,43 @@ export default function App() {
     runScan()
   }, [runScan])
 
-  // Fetch exact preview counts when Custom Date Range is active
+  const pickedCount = Object.keys(pickedItems).length
+  const needsServerPreview =
+    pickedCount === 0 &&
+    (filterMode === 'range' ||
+      selectedMediaTypes.length < ALL_MEDIA_TYPES.length)
+
+  // Fetch exact preview counts when date range or media-type filter is active
   useEffect(() => {
-    if (filterMode !== 'range' || !selectedDevice || !selectedDevice.paired || !scan) {
-      setRangePreview(null)
+    if (!needsServerPreview || !selectedDevice || !selectedDevice.paired || !scan) {
+      setFilterPreview(null)
+      return
+    }
+    if (selectedMediaTypes.length === 0) {
+      setFilterPreview({
+        total_items: 0,
+        photos_count: 0,
+        live_photos_count: 0,
+        videos_count: 0,
+        total_bytes: 0,
+      })
       return
     }
     let cancelled = false
     setLoadingPreview(true)
     api
       .previewFilter(selectedDevice.udid, {
-        date_from: dateFrom || null,
-        date_to: dateTo || null,
+        selected_months: filterMode === 'months' ? selectedMonths : null,
+        date_from: filterMode === 'range' && dateFrom ? dateFrom : null,
+        date_to: filterMode === 'range' && dateTo ? dateTo : null,
+        media_types: selectedMediaTypes,
         include_sidecars: includeSidecars,
       })
       .then((res) => {
-        if (!cancelled) setRangePreview(res)
+        if (!cancelled) setFilterPreview(res)
       })
       .catch(() => {
-        if (!cancelled) setRangePreview(null)
+        if (!cancelled) setFilterPreview(null)
       })
       .finally(() => {
         if (!cancelled) setLoadingPreview(false)
@@ -199,7 +227,24 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [filterMode, dateFrom, dateTo, selectedDevice, includeSidecars, scan])
+  }, [
+    needsServerPreview,
+    filterMode,
+    selectedMonths,
+    dateFrom,
+    dateTo,
+    selectedMediaTypes,
+    selectedDevice,
+    includeSidecars,
+    scan,
+  ])
+
+  const toggleMediaType = (kind: MediaKind) => {
+    setPickedItems({})
+    setSelectedMediaTypes((prev) =>
+      prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind],
+    )
+  }
 
   // Available years for quick year toggles
   const availableYears = useMemo(() => {
@@ -243,6 +288,19 @@ export default function App() {
   // Exact counts & bytes for whatever the user currently has selected
   const selectedSummary = useMemo(() => {
     if (!scan) return null
+    const manualList = Object.values(pickedItems)
+    if (manualList.length > 0) {
+      return {
+        total_items: manualList.length,
+        photos_count: manualList.filter((i) => i.kind === 'photo').length,
+        live_photos_count: manualList.filter((i) => i.kind === 'live_photo').length,
+        videos_count: manualList.filter((i) => i.kind === 'video').length,
+        total_bytes: manualList.reduce((acc, i) => acc + i.total_size, 0),
+      }
+    }
+    if (needsServerPreview && filterPreview) {
+      return filterPreview
+    }
     if (filterMode === 'all') {
       return {
         total_items: scan.total_items,
@@ -263,8 +321,6 @@ export default function App() {
         total_bytes: chosen.reduce((acc, m) => acc + m.total_bytes, 0),
       }
     }
-    // Custom date range
-    if (rangePreview) return rangePreview
     return {
       total_items: scan.total_items,
       photos_count: scan.photos_count,
@@ -272,12 +328,25 @@ export default function App() {
       videos_count: scan.videos_count,
       total_bytes: scan.total_bytes,
     }
-  }, [scan, filterMode, selectedMonths, rangePreview])
+  }, [scan, pickedItems, needsServerPreview, filterPreview, filterMode, selectedMonths])
+
+  const mediaTypesLabel = useMemo(() => {
+    if (pickedCount > 0) return `Manually picked (${formatNumber(pickedCount)} items)`
+    if (selectedMediaTypes.length === ALL_MEDIA_TYPES.length) return 'Photos, Live Photos & Videos'
+    if (selectedMediaTypes.length === 0) return 'None selected'
+    const names: Record<MediaKind, string> = {
+      photo: 'Photos',
+      live_photo: 'Live Photos',
+      video: 'Videos',
+    }
+    return selectedMediaTypes.map((k) => names[k]).join(', ')
+  }, [pickedCount, selectedMediaTypes])
 
   // Human-readable scope description for confirmation modal
   const selectionScopeLabel = useMemo(() => {
     if (!scan) return 'All media'
-    if (filterMode === 'all') return `All media (${scan.months.length} month(s))`
+    if (pickedCount > 0) return `${formatNumber(pickedCount)} manually selected item(s)`
+    if (filterMode === 'all') return `All dates (${scan.months.length} month(s))`
     if (filterMode === 'months') {
       const wanted = new Set(selectedMonths)
       const labels = scan.months.filter((m) => wanted.has(m.month_key)).map((m) => m.label)
@@ -287,7 +356,7 @@ export default function App() {
     }
     if (!dateFrom && !dateTo) return 'All dates'
     return `${dateFrom || 'Beginning'} → ${dateTo || 'Latest'}`
-  }, [scan, filterMode, selectedMonths, dateFrom, dateTo])
+  }, [scan, pickedCount, filterMode, selectedMonths, dateFrom, dateTo])
 
   const handleCreateFolder = async () => {
     if (!listing || !newFolderName.trim()) return
@@ -306,6 +375,9 @@ export default function App() {
     setActionError(null)
     setShowConfirmModal(false)
 
+    const effectiveOnlyIds =
+      onlyItemIds ?? (pickedCount > 0 ? Object.keys(pickedItems) : null)
+
     try {
       const started = await api.startTransfer({
         device_udid: selectedDevice.udid,
@@ -315,11 +387,15 @@ export default function App() {
         skip_existing: skipExisting,
         delete_after_verify: deleteAfterVerify,
         max_retries: 3,
-        only_item_ids: onlyItemIds ?? null,
+        only_item_ids: effectiveOnlyIds,
         selected_months:
-          !onlyItemIds && filterMode === 'months' ? selectedMonths : null,
-        date_from: !onlyItemIds && filterMode === 'range' && dateFrom ? dateFrom : null,
-        date_to: !onlyItemIds && filterMode === 'range' && dateTo ? dateTo : null,
+          !effectiveOnlyIds && filterMode === 'months' ? selectedMonths : null,
+        date_from: !effectiveOnlyIds && filterMode === 'range' && dateFrom ? dateFrom : null,
+        date_to: !effectiveOnlyIds && filterMode === 'range' && dateTo ? dateTo : null,
+        media_types:
+          !effectiveOnlyIds && selectedMediaTypes.length < ALL_MEDIA_TYPES.length
+            ? selectedMediaTypes
+            : null,
       })
       setProgress(started)
     } catch (err) {
@@ -626,6 +702,79 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                {/* Media Type Filter & Paginated Media Viewer Trigger */}
+                <div className="type-filter-bar">
+                  <div className="type-pills">
+                    <span style={{ fontSize: 12.5, fontWeight: 600, color: '#525866' }}>
+                      Media types:
+                    </span>
+                    <button
+                      type="button"
+                      className={`type-pill ${selectedMediaTypes.includes('photo') ? 'active' : ''}`}
+                      onClick={() => toggleMediaType('photo')}
+                      disabled={isTransferActive}
+                    >
+                      <ImageIcon size={13} /> Photos
+                    </button>
+                    <button
+                      type="button"
+                      className={`type-pill ${
+                        selectedMediaTypes.includes('live_photo') ? 'active' : ''
+                      }`}
+                      onClick={() => toggleMediaType('live_photo')}
+                      disabled={isTransferActive}
+                    >
+                      <Layers size={13} /> Live Photos
+                    </button>
+                    <button
+                      type="button"
+                      className={`type-pill ${selectedMediaTypes.includes('video') ? 'active' : ''}`}
+                      onClick={() => toggleMediaType('video')}
+                      disabled={isTransferActive}
+                    >
+                      <Film size={13} /> Videos
+                    </button>
+                  </div>
+
+                  <div className="toolbar-group">
+                    {pickedCount > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setPickedItems({})}
+                        disabled={isTransferActive}
+                      >
+                        Reset manual picks ({pickedCount})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowViewer(true)}
+                      disabled={isTransferActive || scan.total_items === 0}
+                    >
+                      <Grid size={13} /> Browse &amp; Select Media
+                    </button>
+                  </div>
+                </div>
+
+                {pickedCount > 0 && (
+                  <div className="selection-banner tabular">
+                    <span>
+                      <strong>Manual selection active:</strong> {formatNumber(pickedCount)} specific
+                      item(s) chosen in Media Viewer
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowViewer(true)}
+                      disabled={isTransferActive}
+                    >
+                      Edit selection
+                    </button>
+                  </div>
+                )}
 
                 {/* Month & Date Range Selector */}
                 {scan.months.length > 0 && (
@@ -1138,6 +1287,10 @@ export default function App() {
                   <span className="confirm-val">{selectionScopeLabel}</span>
                 </div>
                 <div className="confirm-row">
+                  <span className="confirm-key">Media types</span>
+                  <span className="confirm-val">{mediaTypesLabel}</span>
+                </div>
+                <div className="confirm-row">
                   <span className="confirm-key">Items to back up</span>
                   <span className="confirm-val">
                     {formatNumber(selectedSummary.total_items)} total (
@@ -1203,6 +1356,25 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Paginated Media Viewer Modal */}
+      {showViewer && selectedDevice && (
+        <MediaViewerModal
+          udid={selectedDevice.udid}
+          deviceName={selectedDevice.name}
+          selectedMonths={filterMode === 'months' ? selectedMonths : null}
+          dateFrom={filterMode === 'range' && dateFrom ? dateFrom : null}
+          dateTo={filterMode === 'range' && dateTo ? dateTo : null}
+          mediaTypes={selectedMediaTypes}
+          includeSidecars={includeSidecars}
+          initialPickedItems={pickedItems}
+          onClose={() => setShowViewer(false)}
+          onApply={(picked) => {
+            setPickedItems(picked)
+            setShowViewer(false)
+          }}
+        />
       )}
 
       <footer className="footer-note">

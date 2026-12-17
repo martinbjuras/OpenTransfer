@@ -189,6 +189,7 @@ class TransferManager:
                 date_from=options.date_from,
                 date_to=options.date_to,
                 only_item_ids=options.only_item_ids,
+                media_types=options.media_types,
             )
 
             total_bytes = sum(it.total_size for it in items)
