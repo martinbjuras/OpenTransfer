@@ -18,7 +18,6 @@ import {
   ShieldAlert,
   Smartphone,
   Square,
-  Usb,
   X,
 } from 'lucide-react'
 import { api } from './api'
@@ -435,9 +434,7 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <div className="brand-mark" aria-hidden="true">
-              <Usb size={17} />
-            </div>
+            <img src="/favicon.svg" alt="" width={32} height={32} style={{ display: 'block' }} />
             <div>
               <h1 className="brand-title">OpenTransfer</h1>
               <p className="brand-sub">Original iPhone photo &amp; Live Photo backup over USB</p>

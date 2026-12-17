@@ -8,6 +8,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 ROOT = Path(SPECPATH).parent
 ENTRY = ROOT / "backend" / "opentransfer" / "cli.py"
 STATIC_DIR = ROOT / "backend" / "opentransfer" / "static"
+ICON_ICNS = ROOT / "packaging" / "icon.icns"
+ICON_ICO = ROOT / "packaging" / "icon.ico"
 
 datas = []
 if STATIC_DIR.exists():
@@ -72,6 +74,7 @@ if sys.platform == "darwin":
     app = BUNDLE(
         coll,
         name="OpenTransfer.app",
+        icon=str(ICON_ICNS) if ICON_ICNS.exists() else None,
         bundle_identifier="org.opentransfer.app",
         info_plist={
             "CFBundleDisplayName": "OpenTransfer",
@@ -88,6 +91,7 @@ else:
         a.datas,
         [],
         name="OpenTransfer",
+        icon=str(ICON_ICO) if ICON_ICO.exists() else None,
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
