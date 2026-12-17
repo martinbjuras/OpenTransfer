@@ -225,3 +225,55 @@ def test_date_and_flat_folder_structures_disambiguate_collisions(tmp_path: Path)
     assert result.status == "completed"
     assert (tmp_path / "IMG_0001.HEIC").read_bytes() == b"aaa"
     assert (tmp_path / "IMG_0001_101APPLE.HEIC").read_bytes() == b"bbbbbb"
+
+
+def test_transfer_selected_months_and_date_range(tmp_path: Path):
+    from datetime import datetime
+
+    ts_aug = datetime(2026, 8, 12, 10, 0, 0).timestamp()
+    ts_nov = datetime(2026, 11, 20, 10, 0, 0).timestamp()
+    ts_dec = datetime(2026, 12, 15, 10, 0, 0).timestamp()
+
+    source = FakeMediaSource(
+        files={
+            "/DCIM/100APPLE/IMG_0001.HEIC": (b"aug-photo", ts_aug),
+            "/DCIM/100APPLE/IMG_0001.MOV": (b"aug-live-mov", ts_aug),
+            "/DCIM/100APPLE/IMG_0002.JPG": (b"nov-photo", ts_nov),
+            "/DCIM/100APPLE/IMG_0003.MP4": (b"dec-video", ts_dec),
+        }
+    )
+    manager = TransferManager(source_factory=lambda _: source)
+
+    # Back up only August 2026 (Live Photo pair)
+    dest_aug = tmp_path / "aug"
+    manager.start(
+        TransferOptions(
+            device_udid=source.udid,
+            destination=str(dest_aug),
+            selected_months=["2026-08"],
+        )
+    )
+    res_aug = manager.wait_for_completion(timeout=10)
+    assert res_aug.status == "completed"
+    assert res_aug.completed_items == 1
+    assert (dest_aug / "100APPLE" / "IMG_0001.HEIC").read_bytes() == b"aug-photo"
+    assert (dest_aug / "100APPLE" / "IMG_0001.MOV").read_bytes() == b"aug-live-mov"
+    assert not (dest_aug / "100APPLE" / "IMG_0002.JPG").exists()
+    assert not (dest_aug / "100APPLE" / "IMG_0003.MP4").exists()
+
+    # Back up custom date range covering Nov 1 to Nov 30
+    dest_nov = tmp_path / "nov"
+    manager.start(
+        TransferOptions(
+            device_udid=source.udid,
+            destination=str(dest_nov),
+            date_from="2026-11-01",
+            date_to="2026-11-30",
+        )
+    )
+    res_nov = manager.wait_for_completion(timeout=10)
+    assert res_nov.status == "completed"
+    assert res_nov.completed_items == 1
+    assert (dest_nov / "100APPLE" / "IMG_0002.JPG").read_bytes() == b"nov-photo"
+    assert not (dest_nov / "100APPLE" / "IMG_0001.HEIC").exists()
+    assert not (dest_nov / "100APPLE" / "IMG_0003.MP4").exists()

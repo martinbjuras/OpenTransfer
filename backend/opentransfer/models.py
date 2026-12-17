@@ -37,6 +37,20 @@ class MediaItem(BaseModel):
     mtime: float
 
 
+class MonthSummary(BaseModel):
+    month_key: str  # "YYYY-MM" or "unknown"
+    label: str  # e.g. "December 2026" or "Unknown Date"
+    year: int = 0
+    month: int = 0
+    total_items: int = 0
+    photos_count: int = 0
+    live_photos_count: int = 0
+    videos_count: int = 0
+    total_bytes: int = 0
+    earliest_date: str | None = None  # "YYYY-MM-DD"
+    latest_date: str | None = None  # "YYYY-MM-DD"
+
+
 class ScanSummary(BaseModel):
     device_udid: str
     device_name: str
@@ -47,6 +61,7 @@ class ScanSummary(BaseModel):
     sidecars_count: int
     total_bytes: int
     folders: list[str]
+    months: list[MonthSummary] = Field(default_factory=list)
     items: list[MediaItem] = Field(default_factory=list)
 
 
@@ -81,6 +96,9 @@ class TransferOptions(BaseModel):
     delete_after_verify: bool = False
     max_retries: int = Field(default=3, ge=0, le=10)
     only_item_ids: list[str] | None = None
+    selected_months: list[str] | None = None
+    date_from: str | None = None  # inclusive YYYY-MM-DD
+    date_to: str | None = None  # inclusive YYYY-MM-DD
 
 
 class FailedItem(BaseModel):

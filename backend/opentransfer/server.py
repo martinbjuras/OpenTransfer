@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__
-from .device import AfcMediaSource, list_connected_devices
+from .device import AfcMediaSource, filter_media_items, list_connected_devices
 from .models import (
     DeviceInfo,
     DirectoryEntry,
@@ -32,6 +32,21 @@ from .transfer import TransferManager
 class MkdirRequest(BaseModel):
     parent_path: str
     name: str
+
+
+class FilterPreviewRequest(BaseModel):
+    selected_months: list[str] | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    include_sidecars: bool = False
+
+
+class FilterPreviewResponse(BaseModel):
+    total_items: int
+    photos_count: int
+    live_photos_count: int
+    videos_count: int
+    total_bytes: int
 
 
 def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
@@ -57,6 +72,7 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
 
     manager = transfer_manager or TransferManager()
     app.state.transfer_manager = manager
+    scan_cache: dict[tuple[str, bool], ScanSummary] = {}
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -80,6 +96,7 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
         try:
             source = AfcMediaSource(udid)
             summary = source.scan_dcim(include_sidecars=include_sidecars)
+            scan_cache[(udid, include_sidecars)] = summary
             if not include_items:
                 # Keep payload lightweight when scanning large libraries (e.g. 20k+ photos)
                 summary = summary.model_copy(update={"items": summary.items[:50]})
@@ -89,6 +106,35 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
         finally:
             if source is not None:
                 source.close()
+
+    @app.post("/api/devices/{udid}/filter-preview", response_model=FilterPreviewResponse)
+    def preview_filter(udid: str, req: FilterPreviewRequest) -> FilterPreviewResponse:
+        summary = scan_cache.get((udid, req.include_sidecars))
+        if summary is None:
+            source = None
+            try:
+                source = AfcMediaSource(udid)
+                summary = source.scan_dcim(include_sidecars=req.include_sidecars)
+                scan_cache[(udid, req.include_sidecars)] = summary
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Failed to scan iPhone: {exc}") from exc
+            finally:
+                if source is not None:
+                    source.close()
+
+        matched = filter_media_items(
+            summary.items,
+            selected_months=req.selected_months,
+            date_from=req.date_from,
+            date_to=req.date_to,
+        )
+        return FilterPreviewResponse(
+            total_items=len(matched),
+            photos_count=sum(1 for it in matched if it.kind == "photo"),
+            live_photos_count=sum(1 for it in matched if it.kind == "live_photo"),
+            videos_count=sum(1 for it in matched if it.kind == "video"),
+            total_bytes=sum(it.total_size for it in matched),
+        )
 
     @app.get("/api/storage/drives", response_model=list[DriveInfo])
     def get_drives() -> list[DriveInfo]:

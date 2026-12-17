@@ -9,6 +9,20 @@ export interface DeviceInfo {
   error?: string | null
 }
 
+export interface MonthSummary {
+  month_key: string
+  label: string
+  year: number
+  month: number
+  total_items: number
+  photos_count: number
+  live_photos_count: number
+  videos_count: number
+  total_bytes: number
+  earliest_date: string | null
+  latest_date: string | null
+}
+
 export interface ScanSummary {
   device_udid: string
   device_name: string
@@ -19,6 +33,15 @@ export interface ScanSummary {
   sidecars_count: number
   total_bytes: number
   folders: string[]
+  months: MonthSummary[]
+}
+
+export interface FilterPreviewResponse {
+  total_items: number
+  photos_count: number
+  live_photos_count: number
+  videos_count: number
+  total_bytes: number
 }
 
 export interface DriveInfo {
@@ -54,6 +77,9 @@ export interface TransferOptions {
   delete_after_verify: boolean
   max_retries: number
   only_item_ids?: string[] | null
+  selected_months?: string[] | null
+  date_from?: string | null
+  date_to?: string | null
 }
 
 export interface FailedItem {

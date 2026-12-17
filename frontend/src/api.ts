@@ -3,6 +3,7 @@ import type {
   DirectoryEntry,
   DirectoryListing,
   DriveInfo,
+  FilterPreviewResponse,
   ScanSummary,
   TransferOptions,
   TransferProgress,
@@ -33,6 +34,19 @@ export const api = {
     request<ScanSummary>(
       `/api/devices/${encodeURIComponent(udid)}/scan?include_sidecars=${includeSidecars}&include_items=false`,
     ),
+  previewFilter: (
+    udid: string,
+    payload: {
+      selected_months?: string[] | null
+      date_from?: string | null
+      date_to?: string | null
+      include_sidecars: boolean
+    },
+  ) =>
+    request<FilterPreviewResponse>(`/api/devices/${encodeURIComponent(udid)}/filter-preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getDrives: () => request<DriveInfo[]>('/api/storage/drives'),
   listDirectory: (path?: string) =>
     request<DirectoryListing>(

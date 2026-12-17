@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Callable, Protocol
 
-from .models import DeviceInfo, MediaFile, MediaItem, ScanSummary
+from .models import DeviceInfo, MediaFile, MediaItem, MonthSummary, ScanSummary
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +157,96 @@ def group_dcim_files(
             )
 
     return items, sidecars_total
+
+
+def item_month_key(item: MediaItem) -> str:
+    """Return 'YYYY-MM' in local time for an item, or 'unknown' if mtime is missing."""
+    if item.mtime and item.mtime > 0:
+        dt = datetime.fromtimestamp(item.mtime)
+        return f"{dt.year:04d}-{dt.month:02d}"
+    return "unknown"
+
+
+def item_date_str(item: MediaItem) -> str | None:
+    """Return 'YYYY-MM-DD' in local time for an item, or None if mtime is missing."""
+    if item.mtime and item.mtime > 0:
+        dt = datetime.fromtimestamp(item.mtime)
+        return f"{dt.year:04d}-{dt.month:02d}-{dt.day:02d}"
+    return None
+
+
+def summarize_months(items: list[MediaItem]) -> list[MonthSummary]:
+    """Aggregate MediaItems by year/month (sorted newest-first, 'unknown' last)."""
+    buckets: dict[str, list[MediaItem]] = defaultdict(list)
+    for it in items:
+        buckets[item_month_key(it)].append(it)
+
+    summaries: list[MonthSummary] = []
+    for key, group in buckets.items():
+        if key == "unknown":
+            year, month, label = 0, 0, "Unknown Date"
+        else:
+            dt = datetime.fromtimestamp(group[0].mtime)
+            year, month = dt.year, dt.month
+            label = dt.strftime("%B %Y")
+
+        dates = [d for d in (item_date_str(it) for it in group) if d is not None]
+        summaries.append(
+            MonthSummary(
+                month_key=key,
+                label=label,
+                year=year,
+                month=month,
+                total_items=len(group),
+                photos_count=sum(1 for it in group if it.kind == "photo"),
+                live_photos_count=sum(1 for it in group if it.kind == "live_photo"),
+                videos_count=sum(1 for it in group if it.kind == "video"),
+                total_bytes=sum(it.total_size for it in group),
+                earliest_date=min(dates) if dates else None,
+                latest_date=max(dates) if dates else None,
+            )
+        )
+
+    # Newest months first, with unknown (year=0) at the end
+    summaries.sort(key=lambda m: (m.year, m.month), reverse=True)
+    return summaries
+
+
+def filter_media_items(
+    items: list[MediaItem],
+    selected_months: list[str] | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    only_item_ids: list[str] | None = None,
+) -> list[MediaItem]:
+    """Filter MediaItems by explicit item IDs, selected months, and/or inclusive YYYY-MM-DD date range.
+
+    Filtering runs at the MediaItem level so Live Photo pairs are never split.
+    """
+    filtered = list(items)
+
+    if only_item_ids is not None:
+        wanted = set(only_item_ids)
+        return [it for it in filtered if it.id in wanted]
+
+    if selected_months is not None:
+        allowed_months = set(selected_months)
+        filtered = [it for it in filtered if item_month_key(it) in allowed_months]
+
+    if date_from or date_to:
+        result: list[MediaItem] = []
+        for it in filtered:
+            d = item_date_str(it)
+            if d is None:
+                continue
+            if date_from and d < date_from:
+                continue
+            if date_to and d > date_to:
+                continue
+            result.append(it)
+        filtered = result
+
+    return filtered
 
 
 class MediaSource(Protocol):
@@ -375,6 +465,7 @@ class AfcMediaSource:
             sidecars_count=sidecars_count,
             total_bytes=total_bytes,
             folders=folders,
+            months=summarize_months(items),
             items=items,
         )
 

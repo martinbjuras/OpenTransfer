@@ -2,7 +2,12 @@
 
 from datetime import datetime, timezone
 
-from opentransfer.device import group_dcim_files, normalize_afc_mtime
+from opentransfer.device import (
+    filter_media_items,
+    group_dcim_files,
+    normalize_afc_mtime,
+    summarize_months,
+)
 
 
 def test_group_live_photo_and_standalone_media():
@@ -108,3 +113,65 @@ def test_normalize_afc_mtime():
     assert abs(normalize_afc_mtime(1700000000_000_000) - 1700000000.0) < 1e-3
     # Seconds
     assert normalize_afc_mtime(1700000000.0) == 1700000000.0
+
+
+def test_summarize_months_and_filter_by_month_and_date_range():
+    ts_aug_10 = datetime(2026, 8, 10, 12, 0, 0).timestamp()
+    ts_aug_20 = datetime(2026, 8, 20, 15, 0, 0).timestamp()
+    ts_dec_05 = datetime(2026, 12, 5, 9, 0, 0).timestamp()
+
+    raw = [
+        # Aug 10 Live Photo
+        {
+            "remote_path": "/DCIM/100APPLE/IMG_0001.HEIC",
+            "filename": "IMG_0001.HEIC",
+            "folder": "100APPLE",
+            "size": 1000,
+            "mtime": ts_aug_10,
+        },
+        {
+            "remote_path": "/DCIM/100APPLE/IMG_0001.MOV",
+            "filename": "IMG_0001.MOV",
+            "folder": "100APPLE",
+            "size": 2000,
+            "mtime": ts_aug_10,
+        },
+        # Aug 20 Photo
+        {
+            "remote_path": "/DCIM/100APPLE/IMG_0002.JPG",
+            "filename": "IMG_0002.JPG",
+            "folder": "100APPLE",
+            "size": 500,
+            "mtime": ts_aug_20,
+        },
+        # Dec 5 Video
+        {
+            "remote_path": "/DCIM/101APPLE/IMG_0003.MOV",
+            "filename": "IMG_0003.MOV",
+            "folder": "101APPLE",
+            "size": 5000,
+            "mtime": ts_dec_05,
+        },
+    ]
+
+    items, _ = group_dcim_files(raw)
+    months = summarize_months(items)
+
+    # Sorted newest-first
+    assert [m.month_key for m in months] == ["2026-12", "2026-08"]
+    assert months[0].videos_count == 1
+    assert months[0].total_bytes == 5000
+    assert months[1].live_photos_count == 1
+    assert months[1].photos_count == 1
+    assert months[1].total_bytes == 3500
+    assert months[1].earliest_date == "2026-08-10"
+    assert months[1].latest_date == "2026-08-20"
+
+    # Filter by selected months
+    only_aug = filter_media_items(items, selected_months=["2026-08"])
+    assert {it.id for it in only_aug} == {"100APPLE/IMG_0001", "100APPLE/IMG_0002"}
+
+    # Filter by inclusive date range (keeps Live Photo intact as a single item)
+    mid_aug = filter_media_items(items, date_from="2026-08-01", date_to="2026-08-15")
+    assert [it.id for it in mid_aug] == ["100APPLE/IMG_0001"]
+    assert len(mid_aug[0].files) == 2

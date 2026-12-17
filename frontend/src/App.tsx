@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
+  Calendar,
   CheckCircle2,
   Film,
   Folder,
@@ -17,17 +18,21 @@ import {
   Smartphone,
   Square,
   Usb,
+  X,
 } from 'lucide-react'
 import { api } from './api'
 import type {
   DeviceInfo,
   DirectoryListing,
   DriveInfo,
+  FilterPreviewResponse,
   FolderStructure,
   ScanSummary,
   TransferProgress,
 } from './types'
 import { formatBytes, formatEta, formatNumber, formatSpeed } from './utils'
+
+type FilterMode = 'all' | 'months' | 'range'
 
 export default function App() {
   const [devices, setDevices] = useState<DeviceInfo[]>([])
@@ -38,6 +43,15 @@ export default function App() {
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState<string | null>(null)
 
+  // Month / Date range selection
+  const [filterMode, setFilterMode] = useState<FilterMode>('all')
+  const [selectedMonths, setSelectedMonths] = useState<string[]>([])
+  const [dateFrom, setDateFrom] = useState<string>('')
+  const [dateTo, setDateTo] = useState<string>('')
+  const [rangePreview, setRangePreview] = useState<FilterPreviewResponse | null>(null)
+  const [loadingPreview, setLoadingPreview] = useState(false)
+
+  // Destination & options
   const [drives, setDrives] = useState<DriveInfo[]>([])
   const [listing, setListing] = useState<DirectoryListing | null>(null)
   const [destination, setDestination] = useState<string>('')
@@ -49,6 +63,8 @@ export default function App() {
   const [includeSidecars, setIncludeSidecars] = useState(false)
   const [deleteAfterVerify, setDeleteAfterVerify] = useState(false)
 
+  // Confirmation modal & transfer state
+  const [showConfirmModal, setShowConfirmModal] = useState(false)
   const [progress, setProgress] = useState<TransferProgress | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [platformName, setPlatformName] = useState<string>('')
@@ -95,7 +111,6 @@ export default function App() {
     try {
       const list = await api.getDrives()
       setDrives(list)
-      // Default to first external drive if available, else home folder
       const preferred = list.find((d) => d.is_external) || list[0]
       if (preferred && !destination) {
         await loadDirectory(preferred.path)
@@ -120,13 +135,12 @@ export default function App() {
         const data = JSON.parse(event.data) as TransferProgress
         setProgress(data)
       } catch {
-        // ignore malformed keep-alives
+        // ignore keep-alives
       }
     }
     return () => es.close()
   }, [])
 
-  // Auto-scan selected paired iPhone
   const selectedDevice = useMemo(
     () => devices.find((d) => d.udid === selectedUdid) || null,
     [devices, selectedUdid],
@@ -135,6 +149,8 @@ export default function App() {
   const runScan = useCallback(async () => {
     if (!selectedDevice || !selectedDevice.paired) {
       setScan(null)
+      setSelectedMonths([])
+      setRangePreview(null)
       return
     }
     setScanning(true)
@@ -142,6 +158,8 @@ export default function App() {
     try {
       const result = await api.scanDevice(selectedDevice.udid, includeSidecars)
       setScan(result)
+      setSelectedMonths(result.months.map((m) => m.month_key))
+      setRangePreview(null)
     } catch (err) {
       setScan(null)
       setScanError(err instanceof Error ? err.message : 'Failed to scan iPhone')
@@ -153,6 +171,123 @@ export default function App() {
   useEffect(() => {
     runScan()
   }, [runScan])
+
+  // Fetch exact preview counts when Custom Date Range is active
+  useEffect(() => {
+    if (filterMode !== 'range' || !selectedDevice || !selectedDevice.paired || !scan) {
+      setRangePreview(null)
+      return
+    }
+    let cancelled = false
+    setLoadingPreview(true)
+    api
+      .previewFilter(selectedDevice.udid, {
+        date_from: dateFrom || null,
+        date_to: dateTo || null,
+        include_sidecars: includeSidecars,
+      })
+      .then((res) => {
+        if (!cancelled) setRangePreview(res)
+      })
+      .catch(() => {
+        if (!cancelled) setRangePreview(null)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPreview(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [filterMode, dateFrom, dateTo, selectedDevice, includeSidecars, scan])
+
+  // Available years for quick year toggles
+  const availableYears = useMemo(() => {
+    if (!scan) return []
+    const years = Array.from(new Set(scan.months.filter((m) => m.year > 0).map((m) => m.year)))
+    return years.sort((a, b) => b - a)
+  }, [scan])
+
+  // Overall min/max dates on the iPhone for date input bounds
+  const dateBounds = useMemo(() => {
+    if (!scan) return { min: undefined, max: undefined }
+    const earliest = scan.months
+      .map((m) => m.earliest_date)
+      .filter((d): d is string => Boolean(d))
+      .sort()[0]
+    const latest = scan.months
+      .map((m) => m.latest_date)
+      .filter((d): d is string => Boolean(d))
+      .sort()
+      .pop()
+    return { min: earliest, max: latest }
+  }, [scan])
+
+  const toggleMonth = (key: string) => {
+    setSelectedMonths((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    )
+  }
+
+  const toggleYear = (year: number) => {
+    if (!scan) return
+    const yearKeys = scan.months.filter((m) => m.year === year).map((m) => m.month_key)
+    const allSelected = yearKeys.every((k) => selectedMonths.includes(k))
+    if (allSelected) {
+      setSelectedMonths((prev) => prev.filter((k) => !yearKeys.includes(k)))
+    } else {
+      setSelectedMonths((prev) => Array.from(new Set([...prev, ...yearKeys])))
+    }
+  }
+
+  // Exact counts & bytes for whatever the user currently has selected
+  const selectedSummary = useMemo(() => {
+    if (!scan) return null
+    if (filterMode === 'all') {
+      return {
+        total_items: scan.total_items,
+        photos_count: scan.photos_count,
+        live_photos_count: scan.live_photos_count,
+        videos_count: scan.videos_count,
+        total_bytes: scan.total_bytes,
+      }
+    }
+    if (filterMode === 'months') {
+      const wanted = new Set(selectedMonths)
+      const chosen = scan.months.filter((m) => wanted.has(m.month_key))
+      return {
+        total_items: chosen.reduce((acc, m) => acc + m.total_items, 0),
+        photos_count: chosen.reduce((acc, m) => acc + m.photos_count, 0),
+        live_photos_count: chosen.reduce((acc, m) => acc + m.live_photos_count, 0),
+        videos_count: chosen.reduce((acc, m) => acc + m.videos_count, 0),
+        total_bytes: chosen.reduce((acc, m) => acc + m.total_bytes, 0),
+      }
+    }
+    // Custom date range
+    if (rangePreview) return rangePreview
+    return {
+      total_items: scan.total_items,
+      photos_count: scan.photos_count,
+      live_photos_count: scan.live_photos_count,
+      videos_count: scan.videos_count,
+      total_bytes: scan.total_bytes,
+    }
+  }, [scan, filterMode, selectedMonths, rangePreview])
+
+  // Human-readable scope description for confirmation modal
+  const selectionScopeLabel = useMemo(() => {
+    if (!scan) return 'All media'
+    if (filterMode === 'all') return `All media (${scan.months.length} month(s))`
+    if (filterMode === 'months') {
+      const wanted = new Set(selectedMonths)
+      const labels = scan.months.filter((m) => wanted.has(m.month_key)).map((m) => m.label)
+      if (labels.length === 0) return 'No months selected'
+      if (labels.length <= 4) return labels.join(', ')
+      return `${labels.slice(0, 3).join(', ')} + ${labels.length - 3} more`
+    }
+    if (!dateFrom && !dateTo) return 'All dates'
+    return `${dateFrom || 'Beginning'} → ${dateTo || 'Latest'}`
+  }, [scan, filterMode, selectedMonths, dateFrom, dateTo])
 
   const handleCreateFolder = async () => {
     if (!listing || !newFolderName.trim()) return
@@ -166,18 +301,10 @@ export default function App() {
     }
   }
 
-  const startBackup = async (onlyItemIds?: string[]) => {
+  const executeBackup = async (onlyItemIds?: string[]) => {
     if (!selectedDevice || !destination.trim()) return
     setActionError(null)
-
-    if (deleteAfterVerify && !onlyItemIds) {
-      const confirmed = window.confirm(
-        'You enabled "Delete from iPhone after verified backup".\n\n' +
-          'Each photo, video, and Live Photo pair will only be deleted from your iPhone AFTER it is verified on the destination drive.\n\n' +
-          'Continue?',
-      )
-      if (!confirmed) return
-    }
+    setShowConfirmModal(false)
 
     try {
       const started = await api.startTransfer({
@@ -189,6 +316,10 @@ export default function App() {
         delete_after_verify: deleteAfterVerify,
         max_retries: 3,
         only_item_ids: onlyItemIds ?? null,
+        selected_months:
+          !onlyItemIds && filterMode === 'months' ? selectedMonths : null,
+        date_from: !onlyItemIds && filterMode === 'range' && dateFrom ? dateFrom : null,
+        date_to: !onlyItemIds && filterMode === 'range' && dateTo ? dateTo : null,
       })
       setProgress(started)
     } catch (err) {
@@ -199,14 +330,16 @@ export default function App() {
   const handleRetryFailed = () => {
     if (!progress || progress.failed_items.length === 0) return
     const uniqueIds = Array.from(new Set(progress.failed_items.map((f) => f.item_id)))
-    startBackup(uniqueIds)
+    executeBackup(uniqueIds)
   }
 
   const insufficientSpace =
-    scan != null &&
+    selectedSummary != null &&
     listing?.free_bytes != null &&
-    scan.total_bytes > 0 &&
-    scan.total_bytes > listing.free_bytes
+    selectedSummary.total_bytes > 0 &&
+    selectedSummary.total_bytes > listing.free_bytes
+
+  const nothingSelected = selectedSummary != null && selectedSummary.total_items === 0
 
   const percentComplete = useMemo(() => {
     if (!progress) return 0
@@ -381,12 +514,12 @@ export default function App() {
           </section>
         )}
 
-        {/* Step 1: Source iPhone */}
+        {/* Step 1: Source iPhone & Date/Month Selection */}
         <section className="card">
           <div className="card-header">
             <div className="card-title-row">
               <span className="step-badge">1</span>
-              <h2 className="card-title">Source iPhone</h2>
+              <h2 className="card-title">Source iPhone &amp; Dates</h2>
             </div>
             <button
               className="btn btn-sm"
@@ -450,37 +583,232 @@ export default function App() {
               </div>
             )}
 
-            {scan && !scanning && (
-              <div className="summary-strip">
-                <div className="stat-box">
-                  <div className="stat-label">
-                    <ImageIcon size={13} /> Photos
+            {scan && !scanning && selectedSummary && (
+              <>
+                <div className="summary-strip">
+                  <div className="stat-box">
+                    <div className="stat-label">
+                      <ImageIcon size={13} /> Photos
+                    </div>
+                    <div className="stat-value tabular">
+                      {formatNumber(selectedSummary.photos_count)}
+                    </div>
+                    <div className="stat-hint">HEIC, JPG, PNG, RAW</div>
                   </div>
-                  <div className="stat-value tabular">{formatNumber(scan.photos_count)}</div>
-                  <div className="stat-hint">HEIC, JPG, PNG, RAW</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">
-                    <Layers size={13} /> Live Photos
+                  <div className="stat-box">
+                    <div className="stat-label">
+                      <Layers size={13} /> Live Photos
+                    </div>
+                    <div className="stat-value tabular">
+                      {formatNumber(selectedSummary.live_photos_count)}
+                    </div>
+                    <div className="stat-hint">Paired photo + MOV</div>
                   </div>
-                  <div className="stat-value tabular">{formatNumber(scan.live_photos_count)}</div>
-                  <div className="stat-hint">Paired photo + MOV</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">
-                    <Film size={13} /> Videos
+                  <div className="stat-box">
+                    <div className="stat-label">
+                      <Film size={13} /> Videos
+                    </div>
+                    <div className="stat-value tabular">
+                      {formatNumber(selectedSummary.videos_count)}
+                    </div>
+                    <div className="stat-hint">Original MOV &amp; MP4</div>
                   </div>
-                  <div className="stat-value tabular">{formatNumber(scan.videos_count)}</div>
-                  <div className="stat-hint">Original MOV &amp; MP4</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">
-                    <HardDrive size={13} /> Total Size
+                  <div className="stat-box">
+                    <div className="stat-label">
+                      <HardDrive size={13} /> Selected Size
+                    </div>
+                    <div className="stat-value tabular">
+                      {formatBytes(selectedSummary.total_bytes)}
+                    </div>
+                    <div className="stat-hint">
+                      {formatNumber(selectedSummary.total_items)} of{' '}
+                      {formatNumber(scan.total_items)} items
+                    </div>
                   </div>
-                  <div className="stat-value tabular">{formatBytes(scan.total_bytes)}</div>
-                  <div className="stat-hint">{scan.folders.length} DCIM folder(s)</div>
                 </div>
-              </div>
+
+                {/* Month & Date Range Selector */}
+                {scan.months.length > 0 && (
+                  <div className="filter-panel">
+                    <div className="filter-header">
+                      <div className="card-title-row">
+                        <Calendar size={15} color="#525866" />
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>
+                          Which months or dates to back up
+                        </span>
+                      </div>
+
+                      <div className="segmented" role="tablist" aria-label="Date filter mode">
+                        <button
+                          className={`segmented-btn ${filterMode === 'all' ? 'active' : ''}`}
+                          onClick={() => setFilterMode('all')}
+                          disabled={isTransferActive}
+                        >
+                          All Media
+                        </button>
+                        <button
+                          className={`segmented-btn ${filterMode === 'months' ? 'active' : ''}`}
+                          onClick={() => setFilterMode('months')}
+                          disabled={isTransferActive}
+                        >
+                          Select Months
+                        </button>
+                        <button
+                          className={`segmented-btn ${filterMode === 'range' ? 'active' : ''}`}
+                          onClick={() => setFilterMode('range')}
+                          disabled={isTransferActive}
+                        >
+                          Date Range
+                        </button>
+                      </div>
+                    </div>
+
+                    {filterMode === 'months' && (
+                      <>
+                        <div className="month-toolbar">
+                          <div className="toolbar-group">
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => setSelectedMonths(scan.months.map((m) => m.month_key))}
+                              disabled={isTransferActive}
+                            >
+                              Select all
+                            </button>
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => setSelectedMonths([])}
+                              disabled={isTransferActive}
+                            >
+                              Clear
+                            </button>
+                          </div>
+
+                          {availableYears.length > 1 && (
+                            <div className="toolbar-group">
+                              <span style={{ fontSize: 11.5, color: '#525866' }}>Toggle year:</span>
+                              {availableYears.map((yr) => {
+                                const yearKeys = scan.months
+                                  .filter((m) => m.year === yr)
+                                  .map((m) => m.month_key)
+                                const allOn = yearKeys.every((k) => selectedMonths.includes(k))
+                                return (
+                                  <button
+                                    key={yr}
+                                    className={`btn btn-sm ${allOn ? 'btn-primary' : ''}`}
+                                    onClick={() => toggleYear(yr)}
+                                    disabled={isTransferActive}
+                                  >
+                                    {yr}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="month-grid">
+                          {scan.months.map((m) => {
+                            const checked = selectedMonths.includes(m.month_key)
+                            return (
+                              <label
+                                key={m.month_key}
+                                className={`month-card ${checked ? 'selected' : ''}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleMonth(m.month_key)}
+                                  disabled={isTransferActive}
+                                />
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="month-label">{m.label}</div>
+                                  <div className="month-meta tabular">
+                                    {formatNumber(m.total_items)} items ·{' '}
+                                    {formatBytes(m.total_bytes)}
+                                  </div>
+                                  <div className="month-meta tabular">
+                                    {m.photos_count > 0 ? `${m.photos_count} photo` : ''}
+                                    {m.photos_count > 0 &&
+                                    (m.live_photos_count > 0 || m.videos_count > 0)
+                                      ? ' · '
+                                      : ''}
+                                    {m.live_photos_count > 0
+                                      ? `${m.live_photos_count} Live`
+                                      : ''}
+                                    {m.live_photos_count > 0 && m.videos_count > 0 ? ' · ' : ''}
+                                    {m.videos_count > 0 ? `${m.videos_count} video` : ''}
+                                  </div>
+                                </div>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </>
+                    )}
+
+                    {filterMode === 'range' && (
+                      <div className="date-range-row">
+                        <div className="date-field">
+                          <label htmlFor="date-from">From date (inclusive)</label>
+                          <input
+                            id="date-from"
+                            type="date"
+                            className="date-input"
+                            value={dateFrom}
+                            min={dateBounds.min}
+                            max={dateTo || dateBounds.max}
+                            onChange={(e) => setDateFrom(e.target.value)}
+                            disabled={isTransferActive}
+                          />
+                        </div>
+                        <div className="date-field">
+                          <label htmlFor="date-to">To date (inclusive)</label>
+                          <input
+                            id="date-to"
+                            type="date"
+                            className="date-input"
+                            value={dateTo}
+                            min={dateFrom || dateBounds.min}
+                            max={dateBounds.max}
+                            onChange={(e) => setDateTo(e.target.value)}
+                            disabled={isTransferActive}
+                          />
+                        </div>
+                        {(dateFrom || dateTo) && (
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setDateFrom('')
+                              setDateTo('')
+                            }}
+                            disabled={isTransferActive}
+                          >
+                            Clear dates
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {filterMode !== 'all' && (
+                      <div className="selection-banner tabular">
+                        <span>
+                          <strong>Selection:</strong> {selectionScopeLabel}
+                        </span>
+                        <span>
+                          {loadingPreview ? (
+                            'Calculating...'
+                          ) : (
+                            <>
+                              <strong>{formatNumber(selectedSummary.total_items)}</strong> items (
+                              <strong>{formatBytes(selectedSummary.total_bytes)}</strong>)
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </section>
@@ -492,11 +820,7 @@ export default function App() {
               <span className="step-badge">2</span>
               <h2 className="card-title">Destination Drive or Folder</h2>
             </div>
-            <button
-              className="btn btn-sm"
-              onClick={loadDrives}
-              disabled={isTransferActive}
-            >
+            <button className="btn btn-sm" onClick={loadDrives} disabled={isTransferActive}>
               <RefreshCw size={13} /> Refresh drives
             </button>
           </div>
@@ -550,7 +874,9 @@ export default function App() {
             {listing && (
               <div className="folder-browser">
                 {listing.entries.length === 0 ? (
-                  <div className="folder-empty">No subfolders here — ready to back up into this folder.</div>
+                  <div className="folder-empty">
+                    No subfolders here — ready to back up into this folder.
+                  </div>
                 ) : (
                   listing.entries.map((entry) => (
                     <button
@@ -595,20 +921,20 @@ export default function App() {
               </div>
             )}
 
-            {insufficientSpace && (
+            {insufficientSpace && selectedSummary && (
               <div className="alert alert-warn">
                 <AlertTriangle size={15} />
                 <span>
-                  Low disk space: this iPhone has{' '}
-                  <strong>{formatBytes(scan!.total_bytes)}</strong>, while the selected drive has{' '}
-                  <strong>{formatBytes(listing!.free_bytes!)}</strong> free.
+                  Low disk space: your selection is{' '}
+                  <strong>{formatBytes(selectedSummary.total_bytes)}</strong>, while the selected
+                  drive has <strong>{formatBytes(listing!.free_bytes!)}</strong> free.
                 </span>
               </div>
             )}
           </div>
         </section>
 
-        {/* Step 3: Options & Start */}
+        {/* Step 3: Options & Review/Start */}
         <section className="card">
           <div className="card-header">
             <div className="card-title-row">
@@ -751,29 +1077,133 @@ export default function App() {
             )}
 
             <div className="action-footer">
-              <div className="device-meta">
-                {selectedDevice && selectedDevice.paired && destination
-                  ? `Ready to back up ${selectedDevice.name} → ${destination}`
+              <div className="device-meta tabular">
+                {selectedDevice && selectedDevice.paired && destination && selectedSummary
+                  ? nothingSelected
+                    ? 'Select at least one month or date with media to back up.'
+                    : `Ready: ${formatNumber(selectedSummary.total_items)} items (${formatBytes(selectedSummary.total_bytes)}) → ${destination}`
                   : 'Connect an iPhone and choose a destination folder to begin.'}
               </div>
 
               <button
                 className="btn btn-primary btn-lg"
-                onClick={() => startBackup()}
+                onClick={() => setShowConfirmModal(true)}
                 disabled={
                   isTransferActive ||
                   !selectedDevice ||
                   !selectedDevice.paired ||
-                  !destination.trim()
+                  !destination.trim() ||
+                  nothingSelected ||
+                  loadingPreview
                 }
               >
                 <Play size={15} />
-                {isTransferActive ? 'Backup Running...' : 'Start Backup'}
+                {isTransferActive ? 'Backup Running...' : 'Review & Start Backup'}
               </button>
             </div>
           </div>
         </section>
       </main>
+
+      {/* Pre-Backup Confirmation Modal */}
+      {showConfirmModal && selectedDevice && selectedSummary && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-modal-title"
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3 id="confirm-modal-title" className="modal-title">
+                Confirm Backup
+              </h3>
+              <button
+                className="btn btn-sm"
+                onClick={() => setShowConfirmModal(false)}
+                aria-label="Close"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <div className="confirm-table tabular">
+                <div className="confirm-row">
+                  <span className="confirm-key">Source iPhone</span>
+                  <span className="confirm-val">{selectedDevice.name}</span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Dates / Months</span>
+                  <span className="confirm-val">{selectionScopeLabel}</span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Items to back up</span>
+                  <span className="confirm-val">
+                    {formatNumber(selectedSummary.total_items)} total (
+                    {formatNumber(selectedSummary.photos_count)} photos,{' '}
+                    {formatNumber(selectedSummary.live_photos_count)} Live Photos,{' '}
+                    {formatNumber(selectedSummary.videos_count)} videos)
+                  </span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Total size</span>
+                  <span className="confirm-val">{formatBytes(selectedSummary.total_bytes)}</span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Destination</span>
+                  <span className="confirm-val">{destination}</span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Folder layout</span>
+                  <span className="confirm-val">
+                    {folderStructure === 'dcim'
+                      ? 'Preserve DCIM folders (100APPLE/...)'
+                      : folderStructure === 'date'
+                        ? 'Year / Month folders (YYYY/YYYY-MM/)'
+                        : 'Single flat folder'}
+                  </span>
+                </div>
+                <div className="confirm-row">
+                  <span className="confirm-key">Skip existing files</span>
+                  <span className="confirm-val">{skipExisting ? 'Yes (resumable)' : 'No'}</span>
+                </div>
+              </div>
+
+              {insufficientSpace && (
+                <div className="alert alert-warn" style={{ marginTop: 4 }}>
+                  <AlertTriangle size={15} />
+                  <span>
+                    Destination has only <strong>{formatBytes(listing!.free_bytes!)}</strong> free,
+                    which is less than the selected{' '}
+                    <strong>{formatBytes(selectedSummary.total_bytes)}</strong>.
+                  </span>
+                </div>
+              )}
+
+              {deleteAfterVerify && (
+                <div className="alert alert-danger" style={{ marginTop: 4 }}>
+                  <ShieldAlert size={15} />
+                  <span>
+                    <strong>Delete after verified backup is ON.</strong> Each item (including both
+                    halves of a Live Photo) will be removed from your iPhone only after exact
+                    byte-size verification on disk.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button className="btn" onClick={() => setShowConfirmModal(false)}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" onClick={() => executeBackup()}>
+                <Play size={14} /> Confirm &amp; Start Backup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer className="footer-note">
         <span>

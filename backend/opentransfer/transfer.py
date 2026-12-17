@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .device import AfcMediaSource, MediaSource
+from .device import AfcMediaSource, MediaSource, filter_media_items
 from .models import FailedItem, MediaFile, MediaItem, TransferOptions, TransferProgress
 from .storage import check_destination_writable
 
@@ -183,11 +183,13 @@ class TransferManager:
         try:
             source = self._source_factory(options.device_udid)
             summary = source.scan_dcim(include_sidecars=options.include_sidecars)
-            items = summary.items
-
-            if options.only_item_ids is not None:
-                wanted = set(options.only_item_ids)
-                items = [it for it in items if it.id in wanted]
+            items = filter_media_items(
+                summary.items,
+                selected_months=options.selected_months,
+                date_from=options.date_from,
+                date_to=options.date_to,
+                only_item_ids=options.only_item_ids,
+            )
 
             total_bytes = sum(it.total_size for it in items)
             self._update(
