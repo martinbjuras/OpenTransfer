@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from opentransfer import __version__
 from opentransfer.server import create_app
 
 
@@ -15,7 +16,7 @@ def test_health_and_storage_endpoints(tmp_path: Path):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
-    assert body["version"] == "0.1.0"
+    assert body["version"] == __version__
 
     drives = client.get("/api/storage/drives")
     assert drives.status_code == 200
