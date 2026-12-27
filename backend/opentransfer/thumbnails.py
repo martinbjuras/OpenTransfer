@@ -16,11 +16,13 @@ from .device import AfcMediaSource, PHOTO_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
-# Never pull giant files (>35 MB) over USB just to render a 320px thumbnail
+# Never pull giant files over USB just to render a 320px thumbnail
 MAX_THUMB_SOURCE_BYTES = 35 * 1024 * 1024
+MAX_SD_THUMB_SOURCE_BYTES = 120 * 1024 * 1024
 THUMB_MAX_DIM = 320
 
-SIPS_EXTENSIONS = {".heic", ".heif", ".dng", ".raw"}
+SIPS_EXTENSIONS = {".heic", ".heif", ".hif", ".dng", ".raw", ".arw"}
+THUMB_PHOTO_EXTENSIONS = PHOTO_EXTENSIONS | {".arw", ".hif"}
 
 
 def _render_jpeg_thumbnail(raw_bytes: bytes, ext: str) -> bytes | None:
@@ -114,9 +116,12 @@ class ThumbnailService:
         mtime: float = 0.0,
     ) -> bytes | None:
         _, ext = posixpath.splitext(remote_path)
-        if ext.lower() not in PHOTO_EXTENSIONS:
+        if ext.lower() not in THUMB_PHOTO_EXTENSIONS:
             return None
-        if size > MAX_THUMB_SOURCE_BYTES:
+
+        is_sd = udid.startswith("sd:")
+        max_bytes = MAX_SD_THUMB_SOURCE_BYTES if is_sd else MAX_THUMB_SOURCE_BYTES
+        if size > max_bytes:
             return None
 
         cache_file = self._cache_path(udid, remote_path, size, mtime)
@@ -126,31 +131,42 @@ class ThumbnailService:
             except OSError:
                 pass
 
-        # Serialize AFC reads so concurrent browser image requests don't fight over usbmuxd
-        with self._lock:
-            if cache_file.is_file():
-                try:
-                    return cache_file.read_bytes()
-                except OSError:
-                    pass
+        if is_sd:
+            from .sony_sd import SonySdMediaSource
 
-            chunks: list[bytes] = []
             try:
-                src = self._get_source(udid)
-                src.stream_file(remote_path, chunks.append)
-            except Exception:
-                # Reconnect once in case the idle AFC session timed out
+                sd_src = SonySdMediaSource(udid[3:])
+                local_file = sd_src._resolve_remote_path(remote_path)
+                raw = local_file.read_bytes()
+            except Exception as exc:
+                logger.warning("Thumbnail SD read failed for %s: %s", remote_path, exc)
+                return None
+        else:
+            # Serialize AFC reads so concurrent browser image requests don't fight over usbmuxd
+            with self._lock:
+                if cache_file.is_file():
+                    try:
+                        return cache_file.read_bytes()
+                    except OSError:
+                        pass
+
+                chunks: list[bytes] = []
                 try:
                     src = self._get_source(udid)
-                    src.reconnect()
-                    chunks.clear()
                     src.stream_file(remote_path, chunks.append)
-                except Exception as exc:
-                    logger.warning("Thumbnail AFC read failed for %s: %s", remote_path, exc)
-                    self.close_device(udid)
-                    return None
+                except Exception:
+                    # Reconnect once in case the idle AFC session timed out
+                    try:
+                        src = self._get_source(udid)
+                        src.reconnect()
+                        chunks.clear()
+                        src.stream_file(remote_path, chunks.append)
+                    except Exception as exc:
+                        logger.warning("Thumbnail AFC read failed for %s: %s", remote_path, exc)
+                        self.close_device(udid)
+                        return None
+            raw = b"".join(chunks)
 
-        raw = b"".join(chunks)
         if not raw:
             return None
 

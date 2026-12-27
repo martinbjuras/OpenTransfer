@@ -1119,6 +1119,10 @@ body {
   background: rgba(29, 78, 216, 0.88);
 }
 
+.viewer-kind-badge.kind-raw_photo {
+  background: rgba(109, 40, 217, 0.88);
+}
+
 .viewer-kind-badge.kind-video {
   background: rgba(180, 83, 9, 0.88);
 }

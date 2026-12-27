@@ -32,9 +32,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: string; version: string; platform: string }>('/api/health'),
   getDevices: () => request<DeviceInfo[]>('/api/devices'),
-  scanDevice: (udid: string, includeSidecars: boolean) =>
+  scanDevice: (udid: string, includeSidecars: boolean, includeProxies = false) =>
     request<ScanSummary>(
-      `/api/devices/${encodeURIComponent(udid)}/scan?include_sidecars=${includeSidecars}&include_items=false`,
+      `/api/devices/${encodeURIComponent(
+        udid,
+      )}/scan?include_sidecars=${includeSidecars}&include_proxies=${includeProxies}&include_items=false`,
     ),
   previewFilter: (
     udid: string,
@@ -44,6 +46,7 @@ export const api = {
       date_to?: string | null
       media_types?: MediaKind[] | null
       include_sidecars: boolean
+      include_proxies?: boolean
     },
   ) =>
     request<FilterPreviewResponse>(`/api/devices/${encodeURIComponent(udid)}/filter-preview`, {
@@ -58,6 +61,7 @@ export const api = {
       date_to?: string | null
       media_types?: MediaKind[] | null
       include_sidecars: boolean
+      include_proxies?: boolean
       search?: string | null
       page: number
       page_size: number

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Calendar,
+  Camera,
   CheckCircle2,
   Film,
   Folder,
@@ -36,7 +37,7 @@ import type {
 import { formatBytes, formatEta, formatNumber, formatSpeed } from './utils'
 
 type FilterMode = 'all' | 'months' | 'range'
-const ALL_MEDIA_TYPES: MediaKind[] = ['photo', 'live_photo', 'video']
+const ALL_MEDIA_TYPES: MediaKind[] = ['photo', 'live_photo', 'raw_photo', 'video']
 
 export default function App() {
   const [devices, setDevices] = useState<DeviceInfo[]>([])
@@ -68,6 +69,7 @@ export default function App() {
   const [folderStructure, setFolderStructure] = useState<FolderStructure>('dcim')
   const [skipExisting, setSkipExisting] = useState(true)
   const [includeSidecars, setIncludeSidecars] = useState(false)
+  const [includeProxies, setIncludeProxies] = useState(false)
   const [deleteAfterVerify, setDeleteAfterVerify] = useState(false)
 
   // Confirmation modal & transfer state
@@ -152,6 +154,16 @@ export default function App() {
     () => devices.find((d) => d.udid === selectedUdid) || null,
     [devices, selectedUdid],
   )
+  const isSonySd = selectedDevice?.source_type === 'sony_sd'
+
+  // Set smart defaults when switching between iPhone (.AAE off) and Sony SD (M01.XML on)
+  useEffect(() => {
+    if (!selectedDevice) return
+    setIncludeSidecars(selectedDevice.source_type === 'sony_sd')
+    setIncludeProxies(false)
+    setSelectedMediaTypes(ALL_MEDIA_TYPES)
+    setPickedItems({})
+  }, [selectedDevice?.udid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const runScan = useCallback(async () => {
     if (!selectedDevice || !selectedDevice.paired) {
@@ -164,18 +176,18 @@ export default function App() {
     setScanning(true)
     setScanError(null)
     try {
-      const result = await api.scanDevice(selectedDevice.udid, includeSidecars)
+      const result = await api.scanDevice(selectedDevice.udid, includeSidecars, includeProxies)
       setScan(result)
       setSelectedMonths(result.months.map((m) => m.month_key))
       setPickedItems({})
       setFilterPreview(null)
     } catch (err) {
       setScan(null)
-      setScanError(err instanceof Error ? err.message : 'Failed to scan iPhone')
+      setScanError(err instanceof Error ? err.message : 'Failed to scan device')
     } finally {
       setScanning(false)
     }
-  }, [selectedDevice, includeSidecars])
+  }, [selectedDevice, includeSidecars, includeProxies])
 
   useEffect(() => {
     runScan()
@@ -198,6 +210,7 @@ export default function App() {
         total_items: 0,
         photos_count: 0,
         live_photos_count: 0,
+        raw_photos_count: 0,
         videos_count: 0,
         total_bytes: 0,
       })
@@ -212,6 +225,7 @@ export default function App() {
         date_to: filterMode === 'range' && dateTo ? dateTo : null,
         media_types: selectedMediaTypes,
         include_sidecars: includeSidecars,
+        include_proxies: includeProxies,
       })
       .then((res) => {
         if (!cancelled) setFilterPreview(res)
@@ -235,6 +249,7 @@ export default function App() {
     selectedMediaTypes,
     selectedDevice,
     includeSidecars,
+    includeProxies,
     scan,
   ])
 
@@ -293,6 +308,7 @@ export default function App() {
         total_items: manualList.length,
         photos_count: manualList.filter((i) => i.kind === 'photo').length,
         live_photos_count: manualList.filter((i) => i.kind === 'live_photo').length,
+        raw_photos_count: manualList.filter((i) => i.kind === 'raw_photo').length,
         videos_count: manualList.filter((i) => i.kind === 'video').length,
         total_bytes: manualList.reduce((acc, i) => acc + i.total_size, 0),
       }
@@ -305,6 +321,7 @@ export default function App() {
         total_items: scan.total_items,
         photos_count: scan.photos_count,
         live_photos_count: scan.live_photos_count,
+        raw_photos_count: scan.raw_photos_count,
         videos_count: scan.videos_count,
         total_bytes: scan.total_bytes,
       }
@@ -316,6 +333,7 @@ export default function App() {
         total_items: chosen.reduce((acc, m) => acc + m.total_items, 0),
         photos_count: chosen.reduce((acc, m) => acc + m.photos_count, 0),
         live_photos_count: chosen.reduce((acc, m) => acc + m.live_photos_count, 0),
+        raw_photos_count: chosen.reduce((acc, m) => acc + m.raw_photos_count, 0),
         videos_count: chosen.reduce((acc, m) => acc + m.videos_count, 0),
         total_bytes: chosen.reduce((acc, m) => acc + m.total_bytes, 0),
       }
@@ -324,6 +342,7 @@ export default function App() {
       total_items: scan.total_items,
       photos_count: scan.photos_count,
       live_photos_count: scan.live_photos_count,
+      raw_photos_count: scan.raw_photos_count,
       videos_count: scan.videos_count,
       total_bytes: scan.total_bytes,
     }
@@ -331,15 +350,18 @@ export default function App() {
 
   const mediaTypesLabel = useMemo(() => {
     if (pickedCount > 0) return `Manually picked (${formatNumber(pickedCount)} items)`
-    if (selectedMediaTypes.length === ALL_MEDIA_TYPES.length) return 'Photos, Live Photos & Videos'
+    if (selectedMediaTypes.length === ALL_MEDIA_TYPES.length) {
+      return isSonySd ? 'Photos, RAW (.ARW) & Videos' : 'Photos, Live Photos & Videos'
+    }
     if (selectedMediaTypes.length === 0) return 'None selected'
     const names: Record<MediaKind, string> = {
       photo: 'Photos',
       live_photo: 'Live Photos',
+      raw_photo: 'RAW (.ARW)',
       video: 'Videos',
     }
     return selectedMediaTypes.map((k) => names[k]).join(', ')
-  }, [pickedCount, selectedMediaTypes])
+  }, [pickedCount, selectedMediaTypes, isSonySd])
 
   // Human-readable scope description for confirmation modal
   const selectionScopeLabel = useMemo(() => {
@@ -383,6 +405,7 @@ export default function App() {
         destination: destination.trim(),
         folder_structure: folderStructure,
         include_sidecars: includeSidecars,
+        include_proxies: includeProxies,
         skip_existing: skipExisting,
         delete_after_verify: deleteAfterVerify,
         max_retries: 3,
@@ -437,7 +460,9 @@ export default function App() {
             <img src="/favicon.svg" alt="" width={32} height={32} style={{ display: 'block' }} />
             <div>
               <h1 className="brand-title">OpenTransfer</h1>
-              <p className="brand-sub">Original iPhone photo &amp; Live Photo backup over USB</p>
+              <p className="brand-sub">
+                Original iPhone &amp; Sony SD card photo, RAW &amp; video backup
+              </p>
             </div>
           </div>
 
@@ -450,8 +475,8 @@ export default function App() {
             {isTransferActive
               ? 'Transfer in progress'
               : devices.some((d) => d.paired)
-                ? `${devices.filter((d) => d.paired).length} iPhone connected`
-                : 'Waiting for iPhone'}
+                ? `${devices.filter((d) => d.paired).length} source(s) connected`
+                : 'Waiting for iPhone or Sony SD card'}
           </div>
         </div>
       </header>
@@ -587,12 +612,12 @@ export default function App() {
           </section>
         )}
 
-        {/* Step 1: Source iPhone & Date/Month Selection */}
+        {/* Step 1: Source Device & Date/Month Selection */}
         <section className="card">
           <div className="card-header">
             <div className="card-title-row">
               <span className="step-badge">1</span>
-              <h2 className="card-title">Source iPhone &amp; Dates</h2>
+              <h2 className="card-title">Source Device &amp; Dates</h2>
             </div>
             <button
               className="btn btn-sm"
@@ -608,8 +633,9 @@ export default function App() {
               <div className="empty-state">
                 <Smartphone size={22} />
                 <div>
-                  <strong>No iPhone detected over USB.</strong> Plug in your iPhone with a USB
-                  cable, unlock the screen, tap <em>Trust This Computer</em>, and click Refresh.
+                  <strong>No iPhone or Sony SD card detected.</strong> Plug in your iPhone via USB
+                  (unlock &amp; tap <em>Trust This Computer</em>) or insert a Sony camera SD card,
+                  then click Refresh.
                 </div>
               </div>
             ) : (
@@ -622,14 +648,20 @@ export default function App() {
                     disabled={isTransferActive}
                   >
                     <div className="device-icon">
-                      <Smartphone size={18} />
+                      {dev.source_type === 'sony_sd' ? (
+                        <Camera size={18} />
+                      ) : (
+                        <Smartphone size={18} />
+                      )}
                     </div>
                     <div>
                       <div className="device-name">{dev.name}</div>
                       <div className="device-meta">
-                        {dev.paired
-                          ? `iOS ${dev.ios_version || '—'} · ${dev.connection_type}`
-                          : 'Needs pairing'}
+                        {dev.source_type === 'sony_sd'
+                          ? 'Sony Camera SD Card'
+                          : dev.paired
+                            ? `iOS ${dev.ios_version || '—'} · ${dev.connection_type}`
+                            : 'Needs pairing'}
                       </div>
                       {dev.error && (
                         <div className="device-meta" style={{ color: '#b45309', marginTop: 4 }}>
@@ -666,17 +698,31 @@ export default function App() {
                     <div className="stat-value tabular">
                       {formatNumber(selectedSummary.photos_count)}
                     </div>
-                    <div className="stat-hint">HEIC, JPG, PNG, RAW</div>
-                  </div>
-                  <div className="stat-box">
-                    <div className="stat-label">
-                      <Layers size={13} /> Live Photos
+                    <div className="stat-hint">
+                      {isSonySd ? 'JPG & HIF stills' : 'HEIC, JPG, PNG, RAW'}
                     </div>
-                    <div className="stat-value tabular">
-                      {formatNumber(selectedSummary.live_photos_count)}
-                    </div>
-                    <div className="stat-hint">Paired photo + MOV</div>
                   </div>
+                  {isSonySd ? (
+                    <div className="stat-box">
+                      <div className="stat-label">
+                        <Camera size={13} /> RAW (.ARW)
+                      </div>
+                      <div className="stat-value tabular">
+                        {formatNumber(selectedSummary.raw_photos_count)}
+                      </div>
+                      <div className="stat-hint">ARW (+ paired JPG)</div>
+                    </div>
+                  ) : (
+                    <div className="stat-box">
+                      <div className="stat-label">
+                        <Layers size={13} /> Live Photos
+                      </div>
+                      <div className="stat-value tabular">
+                        {formatNumber(selectedSummary.live_photos_count)}
+                      </div>
+                      <div className="stat-hint">Paired photo + MOV</div>
+                    </div>
+                  )}
                   <div className="stat-box">
                     <div className="stat-label">
                       <Film size={13} /> Videos
@@ -684,7 +730,9 @@ export default function App() {
                     <div className="stat-value tabular">
                       {formatNumber(selectedSummary.videos_count)}
                     </div>
-                    <div className="stat-hint">Original MOV &amp; MP4</div>
+                    <div className="stat-hint">
+                      {isSonySd ? 'MP4, MXF (+ M01.XML)' : 'Original MOV & MP4'}
+                    </div>
                   </div>
                   <div className="stat-box">
                     <div className="stat-label">
@@ -714,16 +762,29 @@ export default function App() {
                     >
                       <ImageIcon size={13} /> Photos
                     </button>
-                    <button
-                      type="button"
-                      className={`type-pill ${
-                        selectedMediaTypes.includes('live_photo') ? 'active' : ''
-                      }`}
-                      onClick={() => toggleMediaType('live_photo')}
-                      disabled={isTransferActive}
-                    >
-                      <Layers size={13} /> Live Photos
-                    </button>
+                    {isSonySd ? (
+                      <button
+                        type="button"
+                        className={`type-pill ${
+                          selectedMediaTypes.includes('raw_photo') ? 'active' : ''
+                        }`}
+                        onClick={() => toggleMediaType('raw_photo')}
+                        disabled={isTransferActive}
+                      >
+                        <Camera size={13} /> RAW (.ARW)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`type-pill ${
+                          selectedMediaTypes.includes('live_photo') ? 'active' : ''
+                        }`}
+                        onClick={() => toggleMediaType('live_photo')}
+                        disabled={isTransferActive}
+                      >
+                        <Layers size={13} /> Live Photos
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`type-pill ${selectedMediaTypes.includes('video') ? 'active' : ''}`}
@@ -973,20 +1034,22 @@ export default function App() {
 
           <div className="card-body">
             <div className="drive-list">
-              {drives.map((drive) => (
-                <button
-                  key={drive.path}
-                  className={`drive-pill ${drive.is_external ? 'external' : ''} ${
-                    destination.startsWith(drive.path) ? 'active' : ''
-                  }`}
-                  onClick={() => loadDirectory(drive.path)}
-                  disabled={isTransferActive}
-                >
-                  <HardDrive size={14} />
-                  <span>{drive.name}</span>
-                  <span className="drive-free tabular">{formatBytes(drive.free_bytes)} free</span>
-                </button>
-              ))}
+              {drives
+                .filter((drive) => !selectedDevice?.mount_path || drive.path !== selectedDevice.mount_path)
+                .map((drive) => (
+                  <button
+                    key={drive.path}
+                    className={`drive-pill ${drive.is_external ? 'external' : ''} ${
+                      destination.startsWith(drive.path) ? 'active' : ''
+                    }`}
+                    onClick={() => loadDirectory(drive.path)}
+                    disabled={isTransferActive}
+                  >
+                    <HardDrive size={14} />
+                    <span>{drive.name}</span>
+                    <span className="drive-free tabular">{formatBytes(drive.free_bytes)} free</span>
+                  </button>
+                ))}
             </div>
 
             <div className="path-bar">
@@ -1177,12 +1240,35 @@ export default function App() {
                       disabled={isTransferActive}
                     />
                     <span>
-                      <strong>Include .AAE edit sidecars</strong>
+                      <strong>
+                        {isSonySd
+                          ? 'Include Sony M01.XML metadata sidecars'
+                          : 'Include .AAE edit sidecars'}
+                      </strong>
                       <span className="option-desc">
-                        Optional Apple Photos non-destructive edit metadata files
+                        {isSonySd
+                          ? 'Recommended. Stored beside each video for Catalyst Browse gyro stabilization, timecode & S-Log metadata.'
+                          : 'Optional Apple Photos non-destructive edit metadata files'}
                       </span>
                     </span>
                   </label>
+
+                  {isSonySd && (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={includeProxies}
+                        onChange={(e) => setIncludeProxies(e.target.checked)}
+                        disabled={isTransferActive}
+                      />
+                      <span>
+                        <strong>Include Sony proxy clips (/PRIVATE/M4ROOT/SUB)</strong>
+                        <span className="option-desc">
+                          Off by default. Lightweight 720p/1080p editing copies (skipping saves ~10–15% space for archiving).
+                        </span>
+                      </span>
+                    </label>
+                  )}
 
                   <label className="checkbox-row">
                     <input
@@ -1276,8 +1362,11 @@ export default function App() {
             <div className="modal-body">
               <div className="confirm-table tabular">
                 <div className="confirm-row">
-                  <span className="confirm-key">Source iPhone</span>
-                  <span className="confirm-val">{selectedDevice.name}</span>
+                  <span className="confirm-key">Source</span>
+                  <span className="confirm-val">
+                    {selectedDevice.name}
+                    {isSonySd ? ' (Sony SD Card)' : ''}
+                  </span>
                 </div>
                 <div className="confirm-row">
                   <span className="confirm-key">Dates / Months</span>
@@ -1292,8 +1381,10 @@ export default function App() {
                   <span className="confirm-val">
                     {formatNumber(selectedSummary.total_items)} total (
                     {formatNumber(selectedSummary.photos_count)} photos,{' '}
-                    {formatNumber(selectedSummary.live_photos_count)} Live Photos,{' '}
-                    {formatNumber(selectedSummary.videos_count)} videos)
+                    {isSonySd
+                      ? `${formatNumber(selectedSummary.raw_photos_count)} RAW`
+                      : `${formatNumber(selectedSummary.live_photos_count)} Live Photos`}
+                    , {formatNumber(selectedSummary.videos_count)} videos)
                   </span>
                 </div>
                 <div className="confirm-row">
@@ -1365,6 +1456,7 @@ export default function App() {
           dateTo={filterMode === 'range' && dateTo ? dateTo : null}
           mediaTypes={selectedMediaTypes}
           includeSidecars={includeSidecars}
+          includeProxies={includeProxies}
           initialPickedItems={pickedItems}
           onClose={() => setShowViewer(false)}
           onApply={(picked) => {

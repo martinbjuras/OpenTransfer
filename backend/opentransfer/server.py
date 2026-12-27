@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .device import AfcMediaSource, filter_media_items, list_connected_devices
+from .device import create_media_source, filter_media_items, list_connected_devices
 from .models import (
     DeviceInfo,
     DirectoryEntry,
@@ -44,12 +44,14 @@ class FilterPreviewRequest(BaseModel):
     date_to: str | None = None
     media_types: list[MediaKind] | None = None
     include_sidecars: bool = False
+    include_proxies: bool = False
 
 
 class FilterPreviewResponse(BaseModel):
     total_items: int
     photos_count: int
     live_photos_count: int
+    raw_photos_count: int = 0
     videos_count: int
     total_bytes: int
 
@@ -60,6 +62,7 @@ class MediaItemsPageRequest(BaseModel):
     date_to: str | None = None
     media_types: list[MediaKind] | None = None
     include_sidecars: bool = False
+    include_proxies: bool = False
     search: str | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=48, ge=1, le=120)
@@ -96,22 +99,25 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
 
     manager = transfer_manager or TransferManager()
     app.state.transfer_manager = manager
-    scan_cache: dict[tuple[str, bool], ScanSummary] = {}
+    scan_cache: dict[tuple[str, bool, bool], ScanSummary] = {}
     app.state.scan_cache = scan_cache
     thumb_service = ThumbnailService()
 
-    def _get_or_scan(udid: str, include_sidecars: bool) -> ScanSummary:
-        cached = scan_cache.get((udid, include_sidecars))
+    def _get_or_scan(udid: str, include_sidecars: bool, include_proxies: bool = False) -> ScanSummary:
+        cached = scan_cache.get((udid, include_sidecars, include_proxies))
         if cached is not None:
             return cached
         source = None
         try:
-            source = AfcMediaSource(udid)
-            summary = source.scan_dcim(include_sidecars=include_sidecars)
-            scan_cache[(udid, include_sidecars)] = summary
+            source = create_media_source(udid)
+            summary = source.scan_dcim(
+                include_sidecars=include_sidecars,
+                include_proxies=include_proxies,
+            )
+            scan_cache[(udid, include_sidecars, include_proxies)] = summary
             return summary
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to scan iPhone: {exc}") from exc
+            raise HTTPException(status_code=500, detail=f"Failed to scan device: {exc}") from exc
         finally:
             if source is not None:
                 source.close()
@@ -128,30 +134,34 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
     def get_devices() -> list[DeviceInfo]:
         return list_connected_devices()
 
-    @app.get("/api/devices/{udid}/scan", response_model=ScanSummary)
+    @app.get("/api/devices/{udid:path}/scan", response_model=ScanSummary)
     def scan_device(
         udid: str,
         include_sidecars: bool = Query(default=False),
+        include_proxies: bool = Query(default=False),
         include_items: bool = Query(default=False),
     ) -> ScanSummary:
         source = None
         try:
-            source = AfcMediaSource(udid)
-            summary = source.scan_dcim(include_sidecars=include_sidecars)
-            scan_cache[(udid, include_sidecars)] = summary
+            source = create_media_source(udid)
+            summary = source.scan_dcim(
+                include_sidecars=include_sidecars,
+                include_proxies=include_proxies,
+            )
+            scan_cache[(udid, include_sidecars, include_proxies)] = summary
             if not include_items:
                 # Keep payload lightweight when scanning large libraries (e.g. 20k+ photos)
                 summary = summary.model_copy(update={"items": summary.items[:50]})
             return summary
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to scan iPhone: {exc}") from exc
+            raise HTTPException(status_code=500, detail=f"Failed to scan device: {exc}") from exc
         finally:
             if source is not None:
                 source.close()
 
-    @app.post("/api/devices/{udid}/filter-preview", response_model=FilterPreviewResponse)
+    @app.post("/api/devices/{udid:path}/filter-preview", response_model=FilterPreviewResponse)
     def preview_filter(udid: str, req: FilterPreviewRequest) -> FilterPreviewResponse:
-        summary = _get_or_scan(udid, req.include_sidecars)
+        summary = _get_or_scan(udid, req.include_sidecars, req.include_proxies)
         matched = filter_media_items(
             summary.items,
             selected_months=req.selected_months,
@@ -163,13 +173,14 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
             total_items=len(matched),
             photos_count=sum(1 for it in matched if it.kind == "photo"),
             live_photos_count=sum(1 for it in matched if it.kind == "live_photo"),
+            raw_photos_count=sum(1 for it in matched if it.kind == "raw_photo"),
             videos_count=sum(1 for it in matched if it.kind == "video"),
             total_bytes=sum(it.total_size for it in matched),
         )
 
-    @app.post("/api/devices/{udid}/items", response_model=MediaItemsPageResponse)
+    @app.post("/api/devices/{udid:path}/items", response_model=MediaItemsPageResponse)
     def list_device_items(udid: str, req: MediaItemsPageRequest) -> MediaItemsPageResponse:
-        summary = _get_or_scan(udid, req.include_sidecars)
+        summary = _get_or_scan(udid, req.include_sidecars, req.include_proxies)
         matched = filter_media_items(
             summary.items,
             selected_months=req.selected_months,
@@ -204,17 +215,17 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
             items=matched[start:end],
         )
 
-    @app.get("/api/devices/{udid}/thumbnail")
+    @app.get("/api/devices/{udid:path}/thumbnail")
     def get_device_thumbnail(
         udid: str,
         path: str = Query(...),
         size: int = Query(default=0),
         mtime: float = Query(default=0.0),
     ) -> Response:
-        if not path.startswith("/DCIM/"):
+        if not (path.startswith("/DCIM/") or path.startswith("/PRIVATE/")):
             raise HTTPException(status_code=400, detail="Invalid remote media path")
         if manager.is_active():
-            # Don't compete with an active backup transfer over USB
+            # Don't compete with an active backup transfer
             return Response(status_code=204)
         jpeg = thumb_service.get_thumbnail(udid=udid, remote_path=path, size=size, mtime=mtime)
         if not jpeg:

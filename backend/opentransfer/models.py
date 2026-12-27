@@ -13,6 +13,8 @@ class DeviceInfo(BaseModel):
     product_type: str = ""
     ios_version: str = ""
     connection_type: str = "USB"
+    source_type: Literal["iphone", "sony_sd"] = "iphone"
+    mount_path: str | None = None
     paired: bool = True
     error: str | None = None
 
@@ -24,12 +26,15 @@ class MediaFile(BaseModel):
     size: int
     mtime: float
     extension: str
-    role: Literal["photo", "video", "live_video", "sidecar"]
+    role: Literal["photo", "raw", "video", "live_video", "sidecar", "proxy"]
+
+
+MediaKind = Literal["photo", "live_photo", "raw_photo", "video"]
 
 
 class MediaItem(BaseModel):
     id: str
-    kind: Literal["photo", "live_photo", "video"]
+    kind: MediaKind
     folder: str
     stem: str
     files: list[MediaFile]
@@ -45,6 +50,7 @@ class MonthSummary(BaseModel):
     total_items: int = 0
     photos_count: int = 0
     live_photos_count: int = 0
+    raw_photos_count: int = 0
     videos_count: int = 0
     total_bytes: int = 0
     earliest_date: str | None = None  # "YYYY-MM-DD"
@@ -54,11 +60,14 @@ class MonthSummary(BaseModel):
 class ScanSummary(BaseModel):
     device_udid: str
     device_name: str
+    source_type: Literal["iphone", "sony_sd"] = "iphone"
     total_items: int
     photos_count: int
     live_photos_count: int
+    raw_photos_count: int = 0
     videos_count: int
     sidecars_count: int
+    proxies_count: int = 0
     total_bytes: int
     folders: list[str]
     months: list[MonthSummary] = Field(default_factory=list)
@@ -87,14 +96,12 @@ class DirectoryListing(BaseModel):
     entries: list[DirectoryEntry] = Field(default_factory=list)
 
 
-MediaKind = Literal["photo", "live_photo", "video"]
-
-
 class TransferOptions(BaseModel):
     device_udid: str
     destination: str
     folder_structure: Literal["dcim", "date", "flat"] = "dcim"
     include_sidecars: bool = False
+    include_proxies: bool = False
     skip_existing: bool = True
     delete_after_verify: bool = False
     max_retries: int = Field(default=3, ge=0, le=10)

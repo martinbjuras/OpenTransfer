@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .device import AfcMediaSource, MediaSource, filter_media_items
+from .device import MediaSource, create_media_source, filter_media_items
 from .models import FailedItem, MediaFile, MediaItem, TransferOptions, TransferProgress
 from .storage import check_destination_writable
 
@@ -70,7 +70,7 @@ class TransferManager:
         self,
         source_factory: Callable[[str], MediaSource] | None = None,
     ) -> None:
-        self._source_factory = source_factory or (lambda udid: AfcMediaSource(udid))
+        self._source_factory = source_factory or create_media_source
         self._lock = threading.Lock()
         self._progress = TransferProgress(job_id="", status="idle")
         self._thread: threading.Thread | None = None
@@ -143,6 +143,13 @@ class TransferManager:
         if not writable:
             raise ValueError(f"Destination is not writable: {err}")
 
+        # Prevent backing up a Sony SD card directly onto itself
+        if options.device_udid.startswith("sd:"):
+            src_root = Path(options.device_udid[3:]).expanduser().resolve()
+            dst_root = Path(options.destination).expanduser().resolve()
+            if dst_root == src_root or src_root in dst_root.parents:
+                raise ValueError("Destination cannot be inside the source SD card.")
+
         job_id = uuid.uuid4().hex[:12]
         self._cancel_event.clear()
         self._pause_event.set()
@@ -182,7 +189,10 @@ class TransferManager:
 
         try:
             source = self._source_factory(options.device_udid)
-            summary = source.scan_dcim(include_sidecars=options.include_sidecars)
+            summary = source.scan_dcim(
+                include_sidecars=options.include_sidecars,
+                include_proxies=options.include_proxies,
+            )
             items = filter_media_items(
                 summary.items,
                 selected_months=options.selected_months,

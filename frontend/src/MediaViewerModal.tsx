@@ -22,6 +22,7 @@ interface MediaViewerModalProps {
   dateTo: string | null
   mediaTypes: MediaKind[]
   includeSidecars: boolean
+  includeProxies?: boolean
   initialPickedItems: Record<string, MediaItem>
   onClose: () => void
   onApply: (pickedItems: Record<string, MediaItem>) => void
@@ -50,9 +51,10 @@ function MediaTile({
 }) {
   const [thumbFailed, setThumbFailed] = useState(false)
 
-  // Photos & Live Photos have a primary photo file we can thumbnail
-  const photoFile = item.files.find((f) => f.role === 'photo')
-  const showThumb = loadThumbnails && photoFile != null && !thumbFailed
+  // Photos, Live Photos, and RAW+JPEG pairs prefer their photo file (fast JPEG) or fall back to RAW (.ARW)
+  const thumbFile =
+    item.files.find((f) => f.role === 'photo') || item.files.find((f) => f.role === 'raw')
+  const showThumb = loadThumbnails && thumbFile != null && !thumbFailed
 
   return (
     <button
@@ -64,7 +66,7 @@ function MediaTile({
       <div className="viewer-thumb">
         {showThumb ? (
           <img
-            src={api.thumbnailUrl(udid, photoFile.remote_path, photoFile.size, photoFile.mtime)}
+            src={api.thumbnailUrl(udid, thumbFile.remote_path, thumbFile.size, thumbFile.mtime)}
             alt={item.stem}
             loading="lazy"
             decoding="async"
@@ -87,7 +89,13 @@ function MediaTile({
         </span>
 
         <span className={`viewer-kind-badge kind-${item.kind}`}>
-          {item.kind === 'live_photo' ? 'LIVE' : item.kind === 'video' ? 'VIDEO' : 'PHOTO'}
+          {item.kind === 'live_photo'
+            ? 'LIVE'
+            : item.kind === 'raw_photo'
+              ? 'RAW'
+              : item.kind === 'video'
+                ? 'VIDEO'
+                : 'PHOTO'}
         </span>
       </div>
 
@@ -110,6 +118,7 @@ export function MediaViewerModal({
   dateTo,
   mediaTypes,
   includeSidecars,
+  includeProxies = false,
   initialPickedItems,
   onClose,
   onApply,
@@ -145,6 +154,7 @@ export function MediaViewerModal({
         date_to: dateTo,
         media_types: mediaTypes,
         include_sidecars: includeSidecars,
+        include_proxies: includeProxies,
         search: searchQuery || null,
         page,
         page_size: PAGE_SIZE,
@@ -162,7 +172,17 @@ export function MediaViewerModal({
     return () => {
       cancelled = true
     }
-  }, [udid, selectedMonths, dateFrom, dateTo, mediaTypes, includeSidecars, searchQuery, page])
+  }, [
+    udid,
+    selectedMonths,
+    dateFrom,
+    dateTo,
+    mediaTypes,
+    includeSidecars,
+    includeProxies,
+    searchQuery,
+    page,
+  ])
 
   const pickedList = Object.values(picked)
   const pickedCount = pickedList.length

@@ -200,6 +200,7 @@ def summarize_months(items: list[MediaItem]) -> list[MonthSummary]:
                 total_items=len(group),
                 photos_count=sum(1 for it in group if it.kind == "photo"),
                 live_photos_count=sum(1 for it in group if it.kind == "live_photo"),
+                raw_photos_count=sum(1 for it in group if it.kind == "raw_photo"),
                 videos_count=sum(1 for it in group if it.kind == "video"),
                 total_bytes=sum(it.total_size for it in group),
                 earliest_date=min(dates) if dates else None,
@@ -260,7 +261,11 @@ class MediaSource(Protocol):
     udid: str
     device_name: str
 
-    def scan_dcim(self, include_sidecars: bool = False) -> ScanSummary: ...
+    def scan_dcim(
+        self,
+        include_sidecars: bool = False,
+        include_proxies: bool = False,
+    ) -> ScanSummary: ...
 
     def stream_file(
         self,
@@ -340,8 +345,21 @@ async def _list_connected_devices_async() -> list[DeviceInfo]:
 
 
 def list_connected_devices() -> list[DeviceInfo]:
-    """Discover USB-connected iOS devices using pymobiledevice3."""
-    return asyncio.run(_list_connected_devices_async())
+    """Discover USB-connected iOS devices and mounted Sony camera SD cards."""
+    from .sony_sd import list_sony_sd_cards
+
+    iphones = asyncio.run(_list_connected_devices_async())
+    sony_cards = list_sony_sd_cards()
+    return iphones + sony_cards
+
+
+def create_media_source(udid: str) -> MediaSource:
+    """Instantiate the appropriate MediaSource for an iPhone UDID or Sony SD card ('sd:<path>')."""
+    if udid.startswith("sd:"):
+        from .sony_sd import SonySdMediaSource
+
+        return SonySdMediaSource(udid[3:])
+    return AfcMediaSource(udid)
 
 
 class AfcMediaSource:
@@ -390,7 +408,11 @@ class AfcMediaSource:
             if not self._loop.is_closed():
                 self._loop.close()
 
-    def scan_dcim(self, include_sidecars: bool = False) -> ScanSummary:
+    def scan_dcim(
+        self,
+        include_sidecars: bool = False,
+        include_proxies: bool = False,
+    ) -> ScanSummary:
         return self._loop.run_until_complete(self._scan_dcim_async(include_sidecars))
 
     async def _scan_dcim_async(self, include_sidecars: bool) -> ScanSummary:

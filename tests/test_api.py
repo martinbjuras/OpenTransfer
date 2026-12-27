@@ -73,7 +73,7 @@ def test_paginated_items_and_media_type_filter_preview():
         },
     ]
     items, _ = group_dcim_files(raw)
-    app.state.scan_cache[("UDID-1", False)] = ScanSummary(
+    app.state.scan_cache[("UDID-1", False, False)] = ScanSummary(
         device_udid="UDID-1",
         device_name="Test iPhone",
         total_items=len(items),
@@ -99,6 +99,7 @@ def test_paginated_items_and_media_type_filter_preview():
         "total_items": 2,
         "photos_count": 1,
         "live_photos_count": 1,
+        "raw_photos_count": 0,
         "videos_count": 0,
         "total_bytes": 3500,
     }

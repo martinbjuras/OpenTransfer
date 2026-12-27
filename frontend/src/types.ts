@@ -1,3 +1,5 @@
+export type SourceType = 'iphone' | 'sony_sd'
+
 export interface DeviceInfo {
   udid: string
   name: string
@@ -5,11 +7,13 @@ export interface DeviceInfo {
   product_type: string
   ios_version: string
   connection_type: string
+  source_type: SourceType
+  mount_path?: string | null
   paired: boolean
   error?: string | null
 }
 
-export type MediaKind = 'photo' | 'live_photo' | 'video'
+export type MediaKind = 'photo' | 'live_photo' | 'raw_photo' | 'video'
 
 export interface MediaFile {
   remote_path: string
@@ -18,7 +22,7 @@ export interface MediaFile {
   size: number
   mtime: number
   extension: string
-  role: 'photo' | 'video' | 'live_video' | 'sidecar'
+  role: 'photo' | 'raw' | 'video' | 'live_video' | 'sidecar' | 'proxy'
 }
 
 export interface MediaItem {
@@ -47,6 +51,7 @@ export interface MonthSummary {
   total_items: number
   photos_count: number
   live_photos_count: number
+  raw_photos_count: number
   videos_count: number
   total_bytes: number
   earliest_date: string | null
@@ -56,11 +61,14 @@ export interface MonthSummary {
 export interface ScanSummary {
   device_udid: string
   device_name: string
+  source_type: SourceType
   total_items: number
   photos_count: number
   live_photos_count: number
+  raw_photos_count: number
   videos_count: number
   sidecars_count: number
+  proxies_count: number
   total_bytes: number
   folders: string[]
   months: MonthSummary[]
@@ -70,6 +78,7 @@ export interface FilterPreviewResponse {
   total_items: number
   photos_count: number
   live_photos_count: number
+  raw_photos_count: number
   videos_count: number
   total_bytes: number
 }
@@ -103,6 +112,7 @@ export interface TransferOptions {
   destination: string
   folder_structure: FolderStructure
   include_sidecars: boolean
+  include_proxies?: boolean
   skip_existing: boolean
   delete_after_verify: boolean
   max_retries: number

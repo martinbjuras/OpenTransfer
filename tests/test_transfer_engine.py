@@ -27,7 +27,11 @@ class FakeMediaSource:
         self.deleted: list[str] = []
         self.reconnects = 0
 
-    def scan_dcim(self, include_sidecars: bool = False) -> ScanSummary:
+    def scan_dcim(
+        self,
+        include_sidecars: bool = False,
+        include_proxies: bool = False,
+    ) -> ScanSummary:
         raw = []
         folders = set()
         for remote_path, (data, mtime) in self.files.items():
