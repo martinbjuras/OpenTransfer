@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import {
   Check,
   ChevronLeft,
@@ -28,6 +29,13 @@ interface MediaViewerModalProps {
   onApply: (pickedItems: Record<string, MediaItem>) => void
 }
 
+interface MarqueeBox {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
 const PAGE_SIZE = 48
 
 function formatItemDate(mtime: number): string {
@@ -41,26 +49,33 @@ function MediaTile({
   item,
   selected,
   loadThumbnails,
-  onToggle,
+  onClick,
+  registerRef,
 }: {
   udid: string
   item: MediaItem
   selected: boolean
   loadThumbnails: boolean
-  onToggle: () => void
+  onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void
+  registerRef: (el: HTMLButtonElement | null) => void
 }) {
   const [thumbFailed, setThumbFailed] = useState(false)
 
-  // Photos, Live Photos, and RAW+JPEG pairs prefer their photo file (fast JPEG) or fall back to RAW (.ARW)
+  // Prefer fast photo file (JPEG/HEIC), then RAW (.ARW), then video frame thumbnail (.MP4/.MOV/.MXF)
   const thumbFile =
-    item.files.find((f) => f.role === 'photo') || item.files.find((f) => f.role === 'raw')
+    item.files.find((f) => f.role === 'photo') ||
+    item.files.find((f) => f.role === 'raw') ||
+    item.files.find((f) => f.role === 'video')
   const showThumb = loadThumbnails && thumbFile != null && !thumbFailed
 
   return (
     <button
+      ref={registerRef}
       type="button"
+      draggable={false}
       className={`viewer-tile ${selected ? 'selected' : ''}`}
-      onClick={onToggle}
+      onClick={onClick}
+      onDragStart={(e) => e.preventDefault()}
       title={`${item.folder}/${item.files.map((f) => f.filename).join(' + ')}`}
     >
       <div className="viewer-thumb">
@@ -70,6 +85,7 @@ function MediaTile({
             alt={item.stem}
             loading="lazy"
             decoding="async"
+            draggable={false}
             onError={() => setThumbFailed(true)}
           />
         ) : (
@@ -134,6 +150,34 @@ export function MediaViewerModal({
     ...initialPickedItems,
   }))
 
+  // Shift+click anchor tracking (index within current page)
+  const lastClickedIndexRef = useRef<number | null>(null)
+  const lastClickedSelectedRef = useRef<boolean>(true)
+
+  // Marquee click-and-drag box selection state
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const tileRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const dragStateRef = useRef<{
+    active: boolean
+    dragging: boolean
+    startX: number
+    startY: number
+    basePicked: Record<string, MediaItem>
+  }>({
+    active: false,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    basePicked: {},
+  })
+  const suppressNextClickRef = useRef(false)
+  const [marquee, setMarquee] = useState<MarqueeBox | null>(null)
+
+  // Reset Shift+click anchor when page or search changes
+  useEffect(() => {
+    lastClickedIndexRef.current = null
+  }, [page, searchQuery])
+
   // Debounce search input slightly
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -184,17 +228,134 @@ export function MediaViewerModal({
     page,
   ])
 
+  // Global mousemove / mouseup listeners for smooth marquee drag selection
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      const ds = dragStateRef.current
+      const container = bodyRef.current
+      if (!ds.active || !container || !data) return
+
+      const rect = container.getBoundingClientRect()
+      const curX = e.clientX - rect.left + container.scrollLeft
+      const curY = e.clientY - rect.top + container.scrollTop
+
+      const dx = Math.abs(curX - ds.startX)
+      const dy = Math.abs(curY - ds.startY)
+      if (!ds.dragging && dx < 6 && dy < 6) return
+
+      ds.dragging = true
+      const left = Math.min(ds.startX, curX)
+      const top = Math.min(ds.startY, curY)
+      const width = Math.abs(curX - ds.startX)
+      const height = Math.abs(curY - ds.startY)
+      setMarquee({ left, top, width, height })
+
+      const boxRight = left + width
+      const boxBottom = top + height
+
+      // Select all tiles intersecting the marquee box (preserving basePicked)
+      const next: Record<string, MediaItem> = { ...ds.basePicked }
+      for (const item of data.items) {
+        const el = tileRefs.current.get(item.id)
+        if (!el) continue
+        const tileRect = el.getBoundingClientRect()
+        const tLeft = tileRect.left - rect.left + container.scrollLeft
+        const tTop = tileRect.top - rect.top + container.scrollTop
+        const tRight = tLeft + tileRect.width
+        const tBottom = tTop + tileRect.height
+
+        const intersects = !(
+          tRight < left ||
+          tLeft > boxRight ||
+          tBottom < top ||
+          tTop > boxBottom
+        )
+        if (intersects) {
+          next[item.id] = item
+        }
+      }
+      setPicked(next)
+    }
+
+    const handleMouseUp = () => {
+      const ds = dragStateRef.current
+      if (!ds.active) return
+      if (ds.dragging) {
+        suppressNextClickRef.current = true
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false
+        }, 0)
+      }
+      ds.active = false
+      ds.dragging = false
+      setMarquee(null)
+    }
+
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [data])
+
+  const handleBodyMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || loading || !data || data.items.length === 0) return
+    const container = bodyRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    // Ignore clicks on the vertical scrollbar track
+    if (e.clientX > rect.left + container.clientWidth) return
+
+    dragStateRef.current = {
+      active: true,
+      dragging: false,
+      startX: e.clientX - rect.left + container.scrollLeft,
+      startY: e.clientY - rect.top + container.scrollTop,
+      basePicked: { ...picked },
+    }
+  }
+
   const pickedList = Object.values(picked)
   const pickedCount = pickedList.length
   const pickedBytes = pickedList.reduce((acc, it) => acc + it.total_size, 0)
 
-  const toggleItem = (item: MediaItem) => {
+  const handleTileClick = (
+    item: MediaItem,
+    index: number,
+    e: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    if (suppressNextClickRef.current) return
+
+    if (e.shiftKey && lastClickedIndexRef.current !== null && data) {
+      const start = Math.min(lastClickedIndexRef.current, index)
+      const end = Math.max(lastClickedIndexRef.current, index)
+      const shouldSelect = lastClickedSelectedRef.current
+      setPicked((prev) => {
+        const next = { ...prev }
+        for (let i = start; i <= end; i += 1) {
+          const rangeItem = data.items[i]
+          if (!rangeItem) continue
+          if (shouldSelect) {
+            next[rangeItem.id] = rangeItem
+          } else {
+            delete next[rangeItem.id]
+          }
+        }
+        return next
+      })
+      return
+    }
+
+    const willSelect = !picked[item.id]
+    lastClickedIndexRef.current = index
+    lastClickedSelectedRef.current = willSelect
     setPicked((prev) => {
       const next = { ...prev }
-      if (next[item.id]) {
-        delete next[item.id]
-      } else {
+      if (willSelect) {
         next[item.id] = item
+      } else {
+        delete next[item.id]
       }
       return next
     })
@@ -229,8 +390,8 @@ export function MediaViewerModal({
           <div>
             <h3 className="modal-title">Browse &amp; Select Media — {deviceName}</h3>
             <div className="device-meta">
-              Showing {PAGE_SIZE} items per page so large libraries stay fast. Live Photo pairs stay
-              grouped together.
+              Showing {PAGE_SIZE} items per page. Click &amp; drag to box-select, or{' '}
+              <strong>Shift + click</strong> to select a range.
             </div>
           </div>
           <button className="btn btn-sm" onClick={onClose} aria-label="Close">
@@ -244,7 +405,7 @@ export function MediaViewerModal({
             <input
               type="text"
               className="viewer-search-input"
-              placeholder="Search filename or folder (e.g. IMG_1234, 100APPLE)..."
+              placeholder="Search filename or folder (e.g. IMG_1234, C0001)..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
@@ -275,7 +436,19 @@ export function MediaViewerModal({
           </div>
         </div>
 
-        <div className="viewer-body">
+        <div className="viewer-body" ref={bodyRef} onMouseDown={handleBodyMouseDown}>
+          {marquee && (
+            <div
+              className="viewer-marquee"
+              style={{
+                left: marquee.left,
+                top: marquee.top,
+                width: marquee.width,
+                height: marquee.height,
+              }}
+            />
+          )}
+
           {loading ? (
             <div className="viewer-state">
               <RefreshCw size={18} className="spin" />
@@ -289,14 +462,21 @@ export function MediaViewerModal({
             <div className="viewer-state">No media items match the current filters.</div>
           ) : (
             <div className="viewer-grid">
-              {data.items.map((item) => (
+              {data.items.map((item, idx) => (
                 <MediaTile
                   key={item.id}
                   udid={udid}
                   item={item}
                   selected={Boolean(picked[item.id])}
                   loadThumbnails={loadThumbnails}
-                  onToggle={() => toggleItem(item)}
+                  onClick={(e) => handleTileClick(item, idx, e)}
+                  registerRef={(el) => {
+                    if (el) {
+                      tileRefs.current.set(item.id, el)
+                    } else {
+                      tileRefs.current.delete(item.id)
+                    }
+                  }}
                 />
               ))}
             </div>
@@ -330,7 +510,7 @@ export function MediaViewerModal({
             <span className="device-meta tabular">
               {pickedCount > 0
                 ? `${formatNumber(pickedCount)} picked (${formatBytes(pickedBytes)})`
-                : 'Click items to pick specific media'}
+                : 'Click, drag, or Shift+click to pick media'}
             </span>
             <button className="btn" onClick={onClose}>
               Cancel

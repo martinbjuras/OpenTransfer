@@ -1013,10 +1013,22 @@ body {
 }
 
 .viewer-body {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   padding: 16px 18px;
   background: var(--bg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewer-marquee {
+  position: absolute;
+  border: 1.5px solid var(--accent);
+  background: rgba(29, 78, 216, 0.16);
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 15;
 }
 
 .viewer-state {

@@ -94,4 +94,6 @@ export const api = {
   pauseTransfer: () => request<TransferProgress>('/api/transfer/pause', { method: 'POST' }),
   resumeTransfer: () => request<TransferProgress>('/api/transfer/resume', { method: 'POST' }),
   cancelTransfer: () => request<TransferProgress>('/api/transfer/cancel', { method: 'POST' }),
+  deleteVerified: () =>
+    request<TransferProgress>('/api/transfer/delete-verified', { method: 'POST' }),
 }

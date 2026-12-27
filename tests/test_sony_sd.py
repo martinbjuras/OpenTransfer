@@ -118,3 +118,49 @@ def test_sony_sd_backup_keeps_xml_alongside_video_and_blocks_self_copy(tmp_path:
     assert list(dest.rglob("C0001S01.MP4")) == []  # proxy excluded by default
     assert len(list(dest.rglob("DSC00001.ARW"))) == 1
     assert len(list(dest.rglob("DSC00001.JPG"))) == 1
+
+
+def test_sony_sd_video_thumbnail_generation(tmp_path: Path):
+    import subprocess
+    from opentransfer.thumbnails import ThumbnailService, _find_ffmpeg
+
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("ffmpeg not available")
+
+    card = tmp_path / "SONY_SD"
+    clip_dir = card / "PRIVATE" / "M4ROOT" / "CLIP"
+    clip_dir.mkdir(parents=True)
+    vid_path = clip_dir / "C0001.MP4"
+
+    # Generate a tiny 0.5s synthetic MP4 clip
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x240:d=0.5",
+            "-c:v",
+            "mpeg4",
+            str(vid_path),
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        pytest.skip("ffmpeg could not synthesize test video")
+
+    svc = ThumbnailService(cache_dir=tmp_path / "cache")
+    st = vid_path.stat()
+    jpeg = svc.get_thumbnail(
+        udid=f"sd:{card}",
+        remote_path="/PRIVATE/M4ROOT/CLIP/C0001.MP4",
+        size=st.st_size,
+        mtime=st.st_mtime,
+    )
+    assert jpeg is not None
+    assert jpeg.startswith(b"\xff\xd8")

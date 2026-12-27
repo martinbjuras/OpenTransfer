@@ -78,6 +78,9 @@ class TransferManager:
         self._pause_event = threading.Event()
         self._pause_event.set()  # set = not paused
         self._subscribers: list[Callable[[TransferProgress], None]] = []
+        # Items verified on disk during the last job that have not yet been deleted from source:
+        # list of (item_id, [(remote_path, local_final_path, expected_size), ...])
+        self._verified_undeleted: list[tuple[str, list[tuple[str, Path, int]]]] = []
 
     def get_progress(self) -> TransferProgress:
         with self._lock:
@@ -155,13 +158,14 @@ class TransferManager:
         self._pause_event.set()
 
         with self._lock:
+            self._verified_undeleted = []
             self._progress = TransferProgress(
                 job_id=job_id,
                 status="scanning",
                 device_udid=options.device_udid,
                 destination=str(Path(options.destination).expanduser().resolve()),
                 started_at=time.time(),
-                message="Connecting to iPhone and scanning DCIM...",
+                message="Connecting to device and scanning media...",
             )
         self._emit()
 
@@ -178,6 +182,68 @@ class TransferManager:
         """Block until the background transfer thread finishes (useful for tests/CLI)."""
         if self._thread is not None:
             self._thread.join(timeout=timeout)
+        return self.get_progress()
+
+    def delete_verified_from_last_job(self) -> TransferProgress:
+        """Re-verify every backed-up item on disk and safely delete verified items from the source."""
+        if self.is_active():
+            raise RuntimeError("Cannot delete while a transfer is in progress.")
+
+        with self._lock:
+            udid = self._progress.device_udid
+            pending = list(self._verified_undeleted)
+
+        if not udid or not pending:
+            return self.get_progress()
+
+        source: MediaSource | None = None
+        deleted_now = 0
+        remaining: list[tuple[str, list[tuple[str, Path, int]]]] = []
+
+        try:
+            source = self._source_factory(udid)
+            for item_id, files_info in pending:
+                # Re-verify EVERY file in the item on disk before deleting anything from source
+                all_verified = all(
+                    local_path.is_file() and local_path.stat().st_size == expected_size
+                    for _rpath, local_path, expected_size in files_info
+                )
+                if not all_verified:
+                    logger.warning(
+                        "Skipping delete for %s: destination verification failed.", item_id
+                    )
+                    remaining.append((item_id, files_info))
+                    continue
+
+                item_ok = True
+                for rpath, _local_path, _expected_size in files_info:
+                    try:
+                        source.delete_file(rpath)
+                    except Exception as exc:
+                        item_ok = False
+                        logger.warning("Failed to delete %s from source: %s", rpath, exc)
+
+                if item_ok:
+                    deleted_now += 1
+                else:
+                    remaining.append((item_id, files_info))
+        finally:
+            if source is not None:
+                try:
+                    source.close()
+                except Exception:
+                    pass
+
+        with self._lock:
+            self._verified_undeleted = remaining
+            self._progress.deleted_items += deleted_now
+            self._progress.verified_undeleted_count = len(remaining)
+            self._progress.message = (
+                f"Verified on disk and deleted {deleted_now} item(s) from source."
+                if len(remaining) == 0
+                else f"Deleted {deleted_now} item(s); {len(remaining)} item(s) could not be verified or deleted."
+            )
+        self._emit()
         return self.get_progress()
 
     def _run_job(self, options: TransferOptions) -> None:
@@ -322,8 +388,9 @@ class TransferManager:
                         with self._lock:
                             self._progress.completed_items += 1
 
-                    # Optional verified delete: ONLY if every file in the item (including Live Photo pair)
+                    # Optional verified delete: ONLY if every file in the item (including Live Photo / RAW+JPG / Video+XML pair)
                     # is verified on disk with exact size match.
+                    item_deleted = False
                     if options.delete_after_verify and len(verified_remote_paths) == len(file_pairs):
                         all_verified_on_disk = all(
                             fp.exists() and fp.stat().st_size == mf.size
@@ -336,10 +403,22 @@ class TransferManager:
                                     source.delete_file(rpath)
                                 except Exception as del_exc:
                                     deleted_ok = False
-                                    logger.warning("Failed to delete %s from iPhone: %s", rpath, del_exc)
+                                    logger.warning("Failed to delete %s from source: %s", rpath, del_exc)
                             if deleted_ok:
+                                item_deleted = True
                                 with self._lock:
                                     self._progress.deleted_items += 1
+
+                    # Track verified items that remain on source so the user can delete them after reviewing
+                    if not item_deleted and len(verified_remote_paths) == len(file_pairs):
+                        with self._lock:
+                            self._verified_undeleted.append(
+                                (
+                                    item.id,
+                                    [(mf.remote_path, fp, mf.size) for mf, fp in file_pairs],
+                                )
+                            )
+                            self._progress.verified_undeleted_count = len(self._verified_undeleted)
                     self._emit()
 
             with self._lock:

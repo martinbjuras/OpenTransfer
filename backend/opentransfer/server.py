@@ -287,6 +287,22 @@ def create_app(transfer_manager: TransferManager | None = None) -> FastAPI:
     def cancel_transfer() -> TransferProgress:
         return manager.cancel()
 
+    @app.post("/api/transfer/delete-verified", response_model=TransferProgress)
+    def delete_verified() -> TransferProgress:
+        udid = manager.get_progress().device_udid
+        if udid:
+            thumb_service.close_device(udid)
+        try:
+            res = manager.delete_verified_from_last_job()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to delete verified items: {exc}") from exc
+        # Clear scan cache for this device so next scan reflects deleted files
+        for key in [k for k in scan_cache if k[0] == udid]:
+            scan_cache.pop(key, None)
+        return res
+
     @app.get("/api/transfer/events")
     async def transfer_events() -> StreamingResponse:
         loop = asyncio.get_running_loop()

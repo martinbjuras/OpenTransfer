@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   Smartphone,
   Square,
+  Trash2,
   X,
 } from 'lucide-react'
 import { api } from './api'
@@ -74,6 +75,7 @@ export default function App() {
 
   // Confirmation modal & transfer state
   const [showConfirmModal, setShowConfirmModal] = useState(false)
+  const [deletingVerified, setDeletingVerified] = useState(false)
   const [progress, setProgress] = useState<TransferProgress | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [platformName, setPlatformName] = useState<string>('')
@@ -431,6 +433,26 @@ export default function App() {
     executeBackup(uniqueIds)
   }
 
+  const handleDeleteVerified = async () => {
+    if (!progress || progress.verified_undeleted_count <= 0) return
+    const ok = window.confirm(
+      `Re-verify on disk and permanently delete ${progress.verified_undeleted_count} backed-up item(s) from the source?\n\n` +
+        'Every file in each item (including Live Photo pairs, RAW+JPG pairs, and Video+XML pairs) will be re-checked for exact byte-size match on your destination drive before deletion.',
+    )
+    if (!ok) return
+    setDeletingVerified(true)
+    setActionError(null)
+    try {
+      const updated = await api.deleteVerified()
+      setProgress(updated)
+      runScan()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete verified items')
+    } finally {
+      setDeletingVerified(false)
+    }
+  }
+
   const insufficientSpace =
     selectedSummary != null &&
     listing?.free_bytes != null &&
@@ -582,6 +604,36 @@ export default function App() {
                   <div className="stat-value tabular">{formatNumber(progress.deleted_items)}</div>
                 </div>
               </div>
+
+              {!isTransferActive && progress.verified_undeleted_count > 0 && (
+                <div
+                  className="alert alert-warn"
+                  style={{
+                    marginTop: 14,
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    <ShieldAlert size={16} />
+                    <span>
+                      <strong>{formatNumber(progress.verified_undeleted_count)}</strong> item(s)
+                      backed up and verified on disk are still on your source.
+                    </span>
+                  </div>
+                  <button
+                    className="btn btn-sm btn-danger"
+                    onClick={handleDeleteVerified}
+                    disabled={deletingVerified}
+                  >
+                    <Trash2 size={13} />
+                    {deletingVerified
+                      ? 'Verifying & deleting...'
+                      : `Verify & Delete ${formatNumber(progress.verified_undeleted_count)} from Source`}
+                  </button>
+                </div>
+              )}
 
               {progress.failed_items.length > 0 && (
                 <div className="failed-list">
@@ -1279,11 +1331,12 @@ export default function App() {
                     />
                     <span>
                       <strong style={{ color: deleteAfterVerify ? '#b91c1c' : undefined }}>
-                        Delete from iPhone after verified backup
+                        Delete from source after verified backup
                       </strong>
                       <span className="option-desc">
                         Off by default. Only removes an item after all its files (including Live
-                        Photo pairs) pass exact byte-size verification on disk.
+                        Photo, RAW+JPG, or Video+XML pairs) pass exact byte-size verification on
+                        disk. You can also verify &amp; delete after the backup finishes.
                       </span>
                     </span>
                   </label>

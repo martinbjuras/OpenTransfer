@@ -326,3 +326,41 @@ def test_transfer_filtered_by_media_types(tmp_path: Path):
     assert (dest_live / "100APPLE" / "IMG_0001.HEIC").read_bytes() == b"live-heic"
     assert (dest_live / "100APPLE" / "IMG_0001.MOV").read_bytes() == b"live-mov"
     assert not (dest_live / "100APPLE" / "IMG_0002.JPG").exists()
+
+
+def test_post_backup_verify_and_delete_protects_missing_destination(tmp_path: Path):
+    mtime = 1700000000.0
+    source = FakeMediaSource(
+        files={
+            "/DCIM/100APPLE/IMG_0001.HEIC": (b"live-heic", mtime),
+            "/DCIM/100APPLE/IMG_0001.MOV": (b"live-mov", mtime),
+            "/DCIM/100APPLE/IMG_0002.JPG": (b"still-photo", mtime),
+        }
+    )
+    manager = TransferManager(source_factory=lambda _: source)
+
+    # First back up WITHOUT auto-delete
+    manager.start(
+        TransferOptions(
+            device_udid=source.udid,
+            destination=str(tmp_path),
+            delete_after_verify=False,
+        )
+    )
+    res = manager.wait_for_completion(timeout=10)
+    assert res.status == "completed"
+    assert res.deleted_items == 0
+    assert res.verified_undeleted_count == 2
+
+    # Simulate user accidentally deleting one half of the Live Photo on destination before clicking delete
+    (tmp_path / "100APPLE" / "IMG_0001.MOV").unlink()
+
+    # Now invoke post-backup verify & delete:
+    # IMG_0002.JPG is intact -> deleted from source
+    # IMG_0001 (Live Photo) is missing its MOV on disk -> NEITHER half deleted from source!
+    after = manager.delete_verified_from_last_job()
+    assert after.deleted_items == 1
+    assert after.verified_undeleted_count == 1
+    assert source.deleted == ["/DCIM/100APPLE/IMG_0002.JPG"]
+    assert "/DCIM/100APPLE/IMG_0001.HEIC" in source.files
+    assert "/DCIM/100APPLE/IMG_0001.MOV" in source.files

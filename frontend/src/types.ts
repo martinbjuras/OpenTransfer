@@ -151,6 +151,7 @@ export interface TransferProgress {
   skipped_items: number
   failed_items_count: number
   deleted_items: number
+  verified_undeleted_count: number
   total_bytes: number
   transferred_bytes: number
   speed_bps: number

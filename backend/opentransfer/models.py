@@ -139,6 +139,7 @@ class TransferProgress(BaseModel):
     skipped_items: int = 0
     failed_items_count: int = 0
     deleted_items: int = 0
+    verified_undeleted_count: int = 0
     total_bytes: int = 0
     transferred_bytes: int = 0
     speed_bps: float = 0.0
